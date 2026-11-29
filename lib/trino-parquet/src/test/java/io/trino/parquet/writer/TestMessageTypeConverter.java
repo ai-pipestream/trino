@@ -20,10 +20,16 @@ import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.Test;
 
 import java.util.List;
+import java.util.Optional;
 
 import static io.trino.parquet.writer.MessageTypeConverter.toParquetSchema;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit.MILLIS;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit.NANOS;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.decimalType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.intType;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.stringType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.timestampType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.uuidType;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.BINARY;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.FIXED_LEN_BYTE_ARRAY;
 import static org.apache.parquet.schema.PrimitiveType.PrimitiveTypeName.INT32;
@@ -88,6 +94,65 @@ public class TestMessageTypeConverter
             assertThat(element.isSetPrecision()).as(element.getName()).isFalse();
             assertThat(element.isSetScale()).as(element.getName()).isFalse();
         }
+    }
+
+    @Test
+    public void testConvertedType()
+    {
+        MessageType schema = Types.buildMessage()
+                .optional(BINARY).as(stringType()).named("string")
+                .optional(INT64).as(timestampType(true, MILLIS)).named("timestamp_millis")
+                .optional(INT64).as(timestampType(true, NANOS)).named("timestamp_nanos")
+                .optional(INT32).as(intType(16, false)).named("unsigned_smallint")
+                .optional(FIXED_LEN_BYTE_ARRAY).length(16).as(uuidType()).named("uuid")
+                .optional(INT32).named("int32")
+                .optionalList().optionalElement(INT32).named("list")
+                .optionalMap().key(INT32).optionalValue(INT64).named("map")
+                .optionalGroup().optional(INT32).named("field").named("row")
+                .named("test");
+
+        List<SchemaElement> elements = toParquetSchema(schema);
+        assertThat(elements).extracting(SchemaElement::getName).containsExactly(
+                "test",
+                "string",
+                "timestamp_millis",
+                "timestamp_nanos",
+                "unsigned_smallint",
+                "uuid",
+                "int32",
+                "list",
+                "list",
+                "element",
+                "map",
+                "key_value",
+                "key",
+                "value",
+                "row",
+                "field");
+
+        assertConvertedType(elements.get(1), Optional.of(ConvertedType.UTF8));
+        assertConvertedType(elements.get(2), Optional.of(ConvertedType.TIMESTAMP_MILLIS));
+        assertConvertedType(elements.get(4), Optional.of(ConvertedType.UINT_16));
+        assertConvertedType(elements.get(7), Optional.of(ConvertedType.LIST));
+        assertConvertedType(elements.get(10), Optional.of(ConvertedType.MAP));
+
+        // Logical types without a converted type equivalent
+        assertConvertedType(elements.get(3), Optional.empty());
+        assertThat(elements.get(3).getLogicalType().isSetTIMESTAMP()).isTrue();
+        assertConvertedType(elements.get(5), Optional.empty());
+        assertThat(elements.get(5).getLogicalType().isSetUUID()).isTrue();
+
+        // No logical type
+        assertConvertedType(elements.get(6), Optional.empty());
+        assertThat(elements.get(6).isSetLogicalType()).isFalse();
+        assertConvertedType(elements.get(14), Optional.empty());
+        assertThat(elements.get(14).isSetLogicalType()).isFalse();
+    }
+
+    private static void assertConvertedType(SchemaElement element, Optional<ConvertedType> expected)
+    {
+        assertThat(element.isSetConverted_type()).as(element.getName()).isEqualTo(expected.isPresent());
+        expected.ifPresent(convertedType -> assertThat(element.getConverted_type()).as(element.getName()).isEqualTo(convertedType));
     }
 
     private static void assertDecimal(SchemaElement element, String name, int precision, int scale)

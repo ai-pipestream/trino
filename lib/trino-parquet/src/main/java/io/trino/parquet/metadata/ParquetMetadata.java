@@ -57,6 +57,7 @@ import java.util.Set;
 import static com.google.common.base.MoreObjects.toStringHelper;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static io.trino.parquet.ParquetMetadataConverter.convertEncodingStats;
+import static io.trino.parquet.ParquetMetadataConverter.convertToConvertedType;
 import static io.trino.parquet.ParquetMetadataConverter.getEncoding;
 import static io.trino.parquet.ParquetMetadataConverter.getLogicalTypeAnnotation;
 import static io.trino.parquet.ParquetMetadataConverter.getPrimitive;
@@ -273,7 +274,7 @@ public class ParquetMetadata
                 LogicalTypeAnnotation annotationFromConvertedType = getLogicalTypeAnnotation(element.converted_type, element);
                 if (annotationFromLogicalType != null) {
                     // Both element.logicalType and element.converted_type set
-                    if (annotationFromLogicalType.toOriginalType() == annotationFromConvertedType.toOriginalType()) {
+                    if (convertToConvertedType(annotationFromLogicalType).equals(convertToConvertedType(annotationFromConvertedType))) {
                         // element.converted_type matches element.logicalType, even though annotationFromLogicalType may differ from annotationFromConvertedType
                         // Following parquet-mr behavior, we favor LogicalTypeAnnotation derived from element.logicalType, as potentially containing more information.
                     }

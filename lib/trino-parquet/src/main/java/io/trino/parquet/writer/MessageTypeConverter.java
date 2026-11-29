@@ -13,14 +13,12 @@
  */
 package io.trino.parquet.writer;
 
-import org.apache.parquet.format.ConvertedType;
 import org.apache.parquet.format.FieldRepetitionType;
 import org.apache.parquet.format.SchemaElement;
 import org.apache.parquet.format.Type;
 import org.apache.parquet.schema.GroupType;
 import org.apache.parquet.schema.LogicalTypeAnnotation.DecimalLogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
-import org.apache.parquet.schema.OriginalType;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type.Repetition;
 import org.apache.parquet.schema.TypeVisitor;
@@ -28,6 +26,7 @@ import org.apache.parquet.schema.TypeVisitor;
 import java.util.ArrayList;
 import java.util.List;
 
+import static io.trino.parquet.ParquetMetadataConverter.convertToConvertedType;
 import static io.trino.parquet.ParquetMetadataConverter.convertToLogicalType;
 
 class MessageTypeConverter
@@ -51,10 +50,8 @@ class MessageTypeConverter
                 SchemaElement element = new SchemaElement(primitiveType.getName());
                 element.setRepetition_type(toParquetRepetition(primitiveType.getRepetition()));
                 element.setType(getType(primitiveType.getPrimitiveTypeName()));
-                if (primitiveType.getOriginalType() != null) {
-                    element.setConverted_type(getConvertedType(primitiveType.getOriginalType()));
-                }
                 if (primitiveType.getLogicalTypeAnnotation() != null) {
+                    convertToConvertedType(primitiveType.getLogicalTypeAnnotation()).ifPresent(element::setConverted_type);
                     element.setLogicalType(convertToLogicalType(primitiveType.getLogicalTypeAnnotation()));
                 }
                 if (primitiveType.getLogicalTypeAnnotation() instanceof DecimalLogicalTypeAnnotation decimal) {
@@ -85,10 +82,8 @@ class MessageTypeConverter
             {
                 SchemaElement element = new SchemaElement(groupType.getName());
                 element.setRepetition_type(toParquetRepetition(groupType.getRepetition()));
-                if (groupType.getOriginalType() != null) {
-                    element.setConverted_type(getConvertedType(groupType.getOriginalType()));
-                }
                 if (groupType.getLogicalTypeAnnotation() != null) {
+                    convertToConvertedType(groupType.getLogicalTypeAnnotation()).ifPresent(element::setConverted_type);
                     element.setLogicalType(convertToLogicalType(groupType.getLogicalTypeAnnotation()));
                 }
                 if (groupType.getId() != null) {
@@ -145,33 +140,5 @@ class MessageTypeConverter
             }
         }
         throw new RuntimeException("Unknown primitive type " + type);
-    }
-
-    private static ConvertedType getConvertedType(OriginalType type)
-    {
-        return switch (type) {
-            case UTF8 -> ConvertedType.UTF8;
-            case MAP -> ConvertedType.MAP;
-            case MAP_KEY_VALUE -> ConvertedType.MAP_KEY_VALUE;
-            case LIST -> ConvertedType.LIST;
-            case ENUM -> ConvertedType.ENUM;
-            case DECIMAL -> ConvertedType.DECIMAL;
-            case DATE -> ConvertedType.DATE;
-            case TIME_MICROS -> ConvertedType.TIME_MICROS;
-            case TIME_MILLIS -> ConvertedType.TIME_MILLIS;
-            case TIMESTAMP_MILLIS -> ConvertedType.TIMESTAMP_MILLIS;
-            case TIMESTAMP_MICROS -> ConvertedType.TIMESTAMP_MICROS;
-            case INTERVAL -> ConvertedType.INTERVAL;
-            case INT_8 -> ConvertedType.INT_8;
-            case INT_16 -> ConvertedType.INT_16;
-            case INT_32 -> ConvertedType.INT_32;
-            case INT_64 -> ConvertedType.INT_64;
-            case UINT_8 -> ConvertedType.UINT_8;
-            case UINT_16 -> ConvertedType.UINT_16;
-            case UINT_32 -> ConvertedType.UINT_32;
-            case UINT_64 -> ConvertedType.UINT_64;
-            case JSON -> ConvertedType.JSON;
-            case BSON -> ConvertedType.BSON;
-        };
     }
 }

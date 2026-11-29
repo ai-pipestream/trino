@@ -187,6 +187,11 @@ public final class ParquetMetadataConverter
         return annotation.accept(new LogicalTypeConverterVisitor()).orElse(null);
     }
 
+    public static Optional<ConvertedType> convertToConvertedType(LogicalTypeAnnotation annotation)
+    {
+        return annotation.accept(new ConvertedTypeConverterVisitor());
+    }
+
     public static PrimitiveTypeName getPrimitive(Type type)
     {
         return switch (type) {
@@ -617,6 +622,102 @@ public final class ParquetMetadataConverter
                 case MILLIS -> TimeUnit.MILLIS(new MilliSeconds());
                 case NANOS -> TimeUnit.NANOS(new NanoSeconds());
             };
+        }
+    }
+
+    private static class ConvertedTypeConverterVisitor
+            implements LogicalTypeAnnotationVisitor<ConvertedType>
+    {
+        @Override
+        public Optional<ConvertedType> visit(StringLogicalTypeAnnotation type)
+        {
+            return Optional.of(ConvertedType.UTF8);
+        }
+
+        @Override
+        public Optional<ConvertedType> visit(MapLogicalTypeAnnotation type)
+        {
+            return Optional.of(ConvertedType.MAP);
+        }
+
+        @Override
+        public Optional<ConvertedType> visit(ListLogicalTypeAnnotation type)
+        {
+            return Optional.of(ConvertedType.LIST);
+        }
+
+        @Override
+        public Optional<ConvertedType> visit(EnumLogicalTypeAnnotation type)
+        {
+            return Optional.of(ConvertedType.ENUM);
+        }
+
+        @Override
+        public Optional<ConvertedType> visit(DecimalLogicalTypeAnnotation type)
+        {
+            return Optional.of(ConvertedType.DECIMAL);
+        }
+
+        @Override
+        public Optional<ConvertedType> visit(DateLogicalTypeAnnotation type)
+        {
+            return Optional.of(ConvertedType.DATE);
+        }
+
+        @Override
+        public Optional<ConvertedType> visit(TimeLogicalTypeAnnotation type)
+        {
+            return switch (type.getUnit()) {
+                case MILLIS -> Optional.of(ConvertedType.TIME_MILLIS);
+                case MICROS -> Optional.of(ConvertedType.TIME_MICROS);
+                case NANOS -> Optional.empty();
+            };
+        }
+
+        @Override
+        public Optional<ConvertedType> visit(TimestampLogicalTypeAnnotation type)
+        {
+            return switch (type.getUnit()) {
+                case MILLIS -> Optional.of(ConvertedType.TIMESTAMP_MILLIS);
+                case MICROS -> Optional.of(ConvertedType.TIMESTAMP_MICROS);
+                case NANOS -> Optional.empty();
+            };
+        }
+
+        @Override
+        public Optional<ConvertedType> visit(IntLogicalTypeAnnotation type)
+        {
+            return switch (type.getBitWidth()) {
+                case 8 -> Optional.of(type.isSigned() ? ConvertedType.INT_8 : ConvertedType.UINT_8);
+                case 16 -> Optional.of(type.isSigned() ? ConvertedType.INT_16 : ConvertedType.UINT_16);
+                case 32 -> Optional.of(type.isSigned() ? ConvertedType.INT_32 : ConvertedType.UINT_32);
+                case 64 -> Optional.of(type.isSigned() ? ConvertedType.INT_64 : ConvertedType.UINT_64);
+                default -> Optional.empty();
+            };
+        }
+
+        @Override
+        public Optional<ConvertedType> visit(JsonLogicalTypeAnnotation type)
+        {
+            return Optional.of(ConvertedType.JSON);
+        }
+
+        @Override
+        public Optional<ConvertedType> visit(BsonLogicalTypeAnnotation type)
+        {
+            return Optional.of(ConvertedType.BSON);
+        }
+
+        @Override
+        public Optional<ConvertedType> visit(IntervalLogicalTypeAnnotation type)
+        {
+            return Optional.of(ConvertedType.INTERVAL);
+        }
+
+        @Override
+        public Optional<ConvertedType> visit(MapKeyValueTypeAnnotation type)
+        {
+            return Optional.of(ConvertedType.MAP_KEY_VALUE);
         }
     }
 

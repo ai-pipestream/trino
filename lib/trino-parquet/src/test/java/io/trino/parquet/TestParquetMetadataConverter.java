@@ -14,23 +14,45 @@
 package io.trino.parquet;
 
 import org.apache.parquet.column.statistics.BinaryStatistics;
+import org.apache.parquet.format.ConvertedType;
 import org.apache.parquet.format.LogicalType;
+import org.apache.parquet.format.SchemaElement;
 import org.apache.parquet.format.Statistics;
 import org.apache.parquet.io.api.Binary;
+import org.apache.parquet.schema.LogicalTypeAnnotation.IntervalLogicalTypeAnnotation;
+import org.apache.parquet.schema.LogicalTypeAnnotation.MapKeyValueTypeAnnotation;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Types;
 import org.junit.jupiter.api.Test;
 
 import java.util.Arrays;
 
+import static io.trino.parquet.ParquetMetadataConverter.convertToConvertedType;
 import static io.trino.parquet.ParquetMetadataConverter.convertToLogicalType;
 import static io.trino.parquet.ParquetMetadataConverter.fromParquetStatistics;
 import static io.trino.parquet.ParquetMetadataConverter.getLogicalTypeAnnotation;
 import static io.trino.parquet.ParquetMetadataConverter.isMinMaxStatsSupported;
 import static io.trino.parquet.ParquetMetadataConverter.toParquetStatistics;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.DEFAULT_ALGO;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit.MICROS;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit.MILLIS;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit.NANOS;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.bsonType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.dateType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.decimalType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.enumType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.float16Type;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.geographyType;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.geometryType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.intType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.jsonType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.listType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.mapType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.stringType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.timeType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.timestampType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.uuidType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.variantType;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class TestParquetMetadataConverter
@@ -171,6 +193,55 @@ class TestParquetMetadataConverter
         // Max should be omitted (all-0xFF cannot be truncated)
         assertThat(formatStats.isSetMax()).isFalse();
         assertThat(formatStats.isSetMax_value()).isFalse();
+    }
+
+    @Test
+    void testConvertToConvertedType()
+    {
+        assertThat(convertToConvertedType(stringType())).hasValue(ConvertedType.UTF8);
+        assertThat(convertToConvertedType(mapType())).hasValue(ConvertedType.MAP);
+        assertThat(convertToConvertedType(MapKeyValueTypeAnnotation.getInstance())).hasValue(ConvertedType.MAP_KEY_VALUE);
+        assertThat(convertToConvertedType(listType())).hasValue(ConvertedType.LIST);
+        assertThat(convertToConvertedType(enumType())).hasValue(ConvertedType.ENUM);
+        assertThat(convertToConvertedType(decimalType(2, 9))).hasValue(ConvertedType.DECIMAL);
+        assertThat(convertToConvertedType(dateType())).hasValue(ConvertedType.DATE);
+        assertThat(convertToConvertedType(timeType(true, MILLIS))).hasValue(ConvertedType.TIME_MILLIS);
+        assertThat(convertToConvertedType(timeType(false, MICROS))).hasValue(ConvertedType.TIME_MICROS);
+        assertThat(convertToConvertedType(timestampType(true, MILLIS))).hasValue(ConvertedType.TIMESTAMP_MILLIS);
+        assertThat(convertToConvertedType(timestampType(false, MICROS))).hasValue(ConvertedType.TIMESTAMP_MICROS);
+        assertThat(convertToConvertedType(IntervalLogicalTypeAnnotation.getInstance())).hasValue(ConvertedType.INTERVAL);
+        assertThat(convertToConvertedType(intType(8, true))).hasValue(ConvertedType.INT_8);
+        assertThat(convertToConvertedType(intType(16, true))).hasValue(ConvertedType.INT_16);
+        assertThat(convertToConvertedType(intType(32, true))).hasValue(ConvertedType.INT_32);
+        assertThat(convertToConvertedType(intType(64, true))).hasValue(ConvertedType.INT_64);
+        assertThat(convertToConvertedType(intType(8, false))).hasValue(ConvertedType.UINT_8);
+        assertThat(convertToConvertedType(intType(16, false))).hasValue(ConvertedType.UINT_16);
+        assertThat(convertToConvertedType(intType(32, false))).hasValue(ConvertedType.UINT_32);
+        assertThat(convertToConvertedType(intType(64, false))).hasValue(ConvertedType.UINT_64);
+        assertThat(convertToConvertedType(jsonType())).hasValue(ConvertedType.JSON);
+        assertThat(convertToConvertedType(bsonType())).hasValue(ConvertedType.BSON);
+
+        // Logical types without a converted type equivalent
+        assertThat(convertToConvertedType(timeType(true, NANOS))).isEmpty();
+        assertThat(convertToConvertedType(timestampType(true, NANOS))).isEmpty();
+        assertThat(convertToConvertedType(uuidType())).isEmpty();
+        assertThat(convertToConvertedType(float16Type())).isEmpty();
+        assertThat(convertToConvertedType(variantType((byte) 1))).isEmpty();
+        assertThat(convertToConvertedType(geometryType("EPSG:3857"))).isEmpty();
+        assertThat(convertToConvertedType(geographyType())).isEmpty();
+    }
+
+    @Test
+    void testConvertedTypeRoundTrip()
+    {
+        SchemaElement decimalElement = new SchemaElement("decimal");
+        decimalElement.setPrecision(9);
+        decimalElement.setScale(2);
+        for (ConvertedType convertedType : ConvertedType.values()) {
+            assertThat(convertToConvertedType(getLogicalTypeAnnotation(convertedType, decimalElement)))
+                    .as(convertedType.name())
+                    .hasValue(convertedType);
+        }
     }
 
     @Test
