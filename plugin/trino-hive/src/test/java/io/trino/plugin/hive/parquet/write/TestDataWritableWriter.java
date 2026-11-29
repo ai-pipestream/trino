@@ -369,7 +369,7 @@ public class TestDataWritableWriter
             }
             case BINARY -> {
                 byte[] vBinary = ((BinaryObjectInspector) inspector).getPrimitiveJavaObject(value);
-                recordConsumer.addBinary(Binary.fromByteArray(vBinary));
+                recordConsumer.addBinary(Binary.fromReusedByteArray(vBinary));
             }
             case TIMESTAMP -> {
                 Timestamp ts = ((TimestampObjectInspector) inspector).getPrimitiveJavaObject(value);
@@ -401,7 +401,7 @@ public class TestDataWritableWriter
         int precToBytes = ParquetHiveSerDe.PRECISION_TO_BYTE_COUNT[prec - 1];
         if (precToBytes == decimalBytes.length) {
             // No padding needed.
-            return Binary.fromByteArray(decimalBytes);
+            return Binary.fromReusedByteArray(decimalBytes);
         }
 
         byte[] tgt = new byte[precToBytes];
@@ -413,6 +413,6 @@ public class TestDataWritableWriter
         }
 
         System.arraycopy(decimalBytes, 0, tgt, precToBytes - decimalBytes.length, decimalBytes.length); // Padding leading zeroes/ones.
-        return Binary.fromByteArray(tgt);
+        return Binary.fromReusedByteArray(tgt);
     }
 }
