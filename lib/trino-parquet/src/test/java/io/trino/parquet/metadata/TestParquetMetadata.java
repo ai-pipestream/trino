@@ -17,6 +17,7 @@ import com.google.common.collect.ImmutableList;
 import io.trino.parquet.ParquetCorruptionException;
 import io.trino.parquet.ParquetDataSourceId;
 import org.apache.parquet.format.ConvertedType;
+import org.apache.parquet.format.DecimalType;
 import org.apache.parquet.format.FieldRepetitionType;
 import org.apache.parquet.format.FileMetaData;
 import org.apache.parquet.format.LogicalType;
@@ -34,10 +35,13 @@ import java.util.Optional;
 
 import static org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit.MICROS;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.TimeUnit.NANOS;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.decimalType;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.enumType;
+import static org.apache.parquet.schema.LogicalTypeAnnotation.intType;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.stringType;
 import static org.apache.parquet.schema.LogicalTypeAnnotation.timestampType;
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 public class TestParquetMetadata
 {
@@ -89,6 +93,73 @@ public class TestParquetMetadata
                 .setConverted_type(ConvertedType.TIMESTAMP_MICROS);
 
         assertThat(readPrimitiveType(element).getLogicalTypeAnnotation()).isEqualTo(timestampType(true, MICROS));
+    }
+
+    @Test
+    public void testDecimal()
+            throws Exception
+    {
+        // Written before logical types were introduced
+        SchemaElement element = primitive("decimal", Type.INT64)
+                .setConverted_type(ConvertedType.DECIMAL)
+                .setPrecision(10)
+                .setScale(2);
+        assertThat(readPrimitiveType(element).getLogicalTypeAnnotation()).isEqualTo(decimalType(2, 10));
+
+        element = primitive("decimal", Type.INT64)
+                .setLogicalType(LogicalType.DECIMAL(new DecimalType(2, 10)));
+        assertThat(readPrimitiveType(element).getLogicalTypeAnnotation()).isEqualTo(decimalType(2, 10));
+
+        element = primitive("decimal", Type.INT64)
+                .setLogicalType(LogicalType.DECIMAL(new DecimalType(2, 10)))
+                .setConverted_type(ConvertedType.DECIMAL)
+                .setPrecision(10)
+                .setScale(2);
+        assertThat(readPrimitiveType(element).getLogicalTypeAnnotation()).isEqualTo(decimalType(2, 10));
+    }
+
+    @Test
+    public void testDecimalLogicalTypeDiffersFromPrecisionAndScale()
+            throws Exception
+    {
+        SchemaElement differentPrecision = primitive("decimal", Type.INT64)
+                .setLogicalType(LogicalType.DECIMAL(new DecimalType(2, 10)))
+                .setConverted_type(ConvertedType.DECIMAL)
+                .setPrecision(9)
+                .setScale(2);
+        assertThatThrownBy(() -> readPrimitiveType(differentPrecision))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Decimal precision should match with the precision of the logical type. Expected: 10, but was: 9");
+
+        SchemaElement differentScale = primitive("decimal", Type.INT64)
+                .setLogicalType(LogicalType.DECIMAL(new DecimalType(2, 10)))
+                .setConverted_type(ConvertedType.DECIMAL)
+                .setPrecision(10)
+                .setScale(3);
+        assertThatThrownBy(() -> readPrimitiveType(differentScale))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Decimal scale should match with the scale of the logical type. Expected: 2, but was: 3");
+
+        SchemaElement withoutConvertedType = primitive("decimal", Type.INT64)
+                .setLogicalType(LogicalType.DECIMAL(new DecimalType(2, 10)))
+                .setPrecision(9);
+        assertThatThrownBy(() -> readPrimitiveType(withoutConvertedType))
+                .isInstanceOf(IllegalArgumentException.class)
+                .hasMessage("Decimal precision should match with the precision of the logical type. Expected: 10, but was: 9");
+
+        // Precision and scale are ignored when the decimal logical type is replaced by the converted type
+        SchemaElement differentConvertedType = primitive("decimal", Type.INT32)
+                .setLogicalType(LogicalType.DECIMAL(new DecimalType(2, 10)))
+                .setConverted_type(ConvertedType.INT_32)
+                .setPrecision(9)
+                .setScale(3);
+        assertThat(readPrimitiveType(differentConvertedType).getLogicalTypeAnnotation()).isEqualTo(intType(32, true));
+
+        // Precision and scale are ignored for types that are not decimal
+        SchemaElement notDecimal = primitive("bigint", Type.INT64)
+                .setPrecision(9)
+                .setScale(3);
+        assertThat(readPrimitiveType(notDecimal).getLogicalTypeAnnotation()).isNull();
     }
 
     private static SchemaElement primitive(String name, Type type)

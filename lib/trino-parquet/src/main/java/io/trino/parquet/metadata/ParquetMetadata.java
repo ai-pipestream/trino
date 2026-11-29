@@ -37,6 +37,7 @@ import org.apache.parquet.format.Util;
 import org.apache.parquet.hadoop.metadata.ColumnPath;
 import org.apache.parquet.hadoop.metadata.CompressionCodecName;
 import org.apache.parquet.schema.LogicalTypeAnnotation;
+import org.apache.parquet.schema.LogicalTypeAnnotation.DecimalLogicalTypeAnnotation;
 import org.apache.parquet.schema.MessageType;
 import org.apache.parquet.schema.PrimitiveType;
 import org.apache.parquet.schema.Type;
@@ -55,6 +56,7 @@ import java.util.Optional;
 import java.util.Set;
 
 import static com.google.common.base.MoreObjects.toStringHelper;
+import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
 import static io.trino.parquet.ParquetMetadataConverter.convertEncodingStats;
 import static io.trino.parquet.ParquetMetadataConverter.convertToConvertedType;
@@ -254,12 +256,6 @@ public class ParquetMetadata
                 if (element.isSetType_length()) {
                     primitiveBuilder.length(element.type_length);
                 }
-                if (element.isSetPrecision()) {
-                    primitiveBuilder.precision(element.precision);
-                }
-                if (element.isSetScale()) {
-                    primitiveBuilder.scale(element.scale);
-                }
                 typeBuilder = primitiveBuilder;
             }
 
@@ -270,6 +266,7 @@ public class ParquetMetadata
                 annotationFromLogicalType = getLogicalTypeAnnotation(element.logicalType);
                 typeBuilder.as(annotationFromLogicalType);
             }
+            LogicalTypeAnnotation annotation = annotationFromLogicalType;
             if (element.isSetConverted_type()) {
                 LogicalTypeAnnotation annotationFromConvertedType = getLogicalTypeAnnotation(element.converted_type, element);
                 if (annotationFromLogicalType != null) {
@@ -287,13 +284,18 @@ public class ParquetMetadata
                         // 1. for compatibility, as previous Trino reader code would read LogicalTypeAnnotation from element.converted_type and some additional fields.
                         // 2. so that we override LogicalTypeAnnotation annotation read from element.logicalType in case of mismatch detected.
                         typeBuilder.as(annotationFromConvertedType);
+                        annotation = annotationFromConvertedType;
                     }
                 }
                 else {
                     // parquet-mr reads only OriginalType from converted_type. We retain full LogicalTypeAnnotation for compatibility, as previous
                     // Trino reader code would read LogicalTypeAnnotation from element.converted_type and some additional fields.
                     typeBuilder.as(annotationFromConvertedType);
+                    annotation = annotationFromConvertedType;
                 }
+            }
+            if (element.type != null && annotation instanceof DecimalLogicalTypeAnnotation decimalType) {
+                validateDecimalPrecisionAndScale(element, decimalType);
             }
 
             if (element.isSetField_id()) {
@@ -301,6 +303,21 @@ public class ParquetMetadata
             }
             typeBuilder.named(element.name.toLowerCase(Locale.ENGLISH));
         }
+    }
+
+    private static void validateDecimalPrecisionAndScale(SchemaElement element, DecimalLogicalTypeAnnotation decimalType)
+    {
+        // Following parquet-mr behavior, reject precision and scale of the schema element which differ from the decimal logical type
+        checkArgument(
+                !element.isSetScale() || element.scale == decimalType.getScale(),
+                "Decimal scale should match with the scale of the logical type. Expected: %s, but was: %s",
+                decimalType.getScale(),
+                element.scale);
+        checkArgument(
+                !element.isSetPrecision() || element.precision == decimalType.getPrecision(),
+                "Decimal precision should match with the precision of the logical type. Expected: %s, but was: %s",
+                decimalType.getPrecision(),
+                element.precision);
     }
 
     private static Optional<ColumnMetaData> decryptColumnMetadata(ColumnPath columnPath, RowGroup rowGroup, byte[] columnKeyMetadata, ColumnChunk columnChunk, FileDecryptionContext decryptionContext, int columnOrdinal)
