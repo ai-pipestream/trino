@@ -682,7 +682,7 @@ public final class TestParquetEncryption
                 .withWriteMode(OVERWRITE)
                 .withCompressionCodec(compressed ? SNAPPY : UNCOMPRESSED);
 
-        rowGroupSizeBytes.ifPresent(builder::withRowGroupSize);
+        rowGroupSizeBytes.ifPresent(size -> builder.withRowGroupSize((long) size));
         // tiny page => even 100 ints give us ≥ 2 data pages
         builder.withPageSize(pageSizeBytes.orElse(64));
 
