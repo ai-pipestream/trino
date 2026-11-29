@@ -36,6 +36,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.parquet.ParquetTestUtils.toTrinoDictionaryPage;
 import static io.trino.parquet.reader.flat.BinaryColumnAdapter.BINARY_ADAPTER;
 import static io.trino.parquet.reader.flat.Int128ColumnAdapter.INT128_ADAPTER;
@@ -127,7 +128,7 @@ public class TestDictionaryWriter
         assertThat(fallbackValuesWriter.getEncoding()).isEqualTo(getDictionaryEncoding());
 
         // Test skip and skip-n with dictionary encoding
-        Slice writtenValues = Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray());
+        Slice writtenValues = Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()));
         ValueDecoder<BinaryBuffer> decoder = getDictionaryDecoder(fallbackValuesWriter, BINARY_ADAPTER, new PlainByteArrayDecoders.BinaryPlainValueDecoder());
         decoder.init(new SimpleSliceInputStream(writtenValues));
         for (int i = 0; i < 100; i += 2) {
@@ -151,7 +152,7 @@ public class TestDictionaryWriter
 
         // Test skip and skip-n with plain encoding (after fallback)
         decoder = new PlainByteArrayDecoders.BinaryPlainValueDecoder();
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         decoder.skip(200);
         for (int i = 0; i < 100; i += 2) {
             BinaryBuffer buffer = new BinaryBuffer(1);
@@ -185,7 +186,7 @@ public class TestDictionaryWriter
 
         // Fallback to Plain encoding, therefore use BinaryPlainValueDecoder to read it back
         ValueDecoder<BinaryBuffer> decoder = new PlainByteArrayDecoders.BinaryPlainValueDecoder();
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         BinaryBuffer buffer = new BinaryBuffer(100);
         decoder.read(buffer, 0, 100);
         Slice values = buffer.asSlice();
@@ -308,14 +309,14 @@ public class TestDictionaryWriter
 
         DictionaryDecoder<long[]> dictionaryDecoder = getDictionaryDecoder(fallbackValuesWriter, LONG_ADAPTER, new PlainValueDecoders.LongPlainValueDecoder());
 
-        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(bytes1.toByteArray())));
+        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(bytes1))));
         long[] values = new long[count];
         dictionaryDecoder.read(values, 0, count);
         for (int i = 0; i < count; i++) {
             assertThat(values[i]).isEqualTo(i % 50);
         }
 
-        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(bytes2.toByteArray())));
+        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(bytes2))));
         values = new long[count2];
         dictionaryDecoder.read(values, 0, count2);
         for (int i = count2; i > 0; i--) {
@@ -365,7 +366,7 @@ public class TestDictionaryWriter
 
         DictionaryDecoder<long[]> dictionaryDecoder = getDictionaryDecoder(fallbackValuesWriter, LONG_ADAPTER, new PlainValueDecoders.LongPlainValueDecoder());
 
-        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(bytes1.toByteArray())));
+        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(bytes1))));
         long[] values = new long[count];
         dictionaryDecoder.read(values, 0, count);
         for (int i = 0; i < count; i++) {
@@ -373,7 +374,7 @@ public class TestDictionaryWriter
             assertThat(back).isEqualTo(i % 50);
         }
 
-        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(bytes2.toByteArray())));
+        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(bytes2))));
         values = new long[count2];
         dictionaryDecoder.read(values, 0, count2);
         for (int i = count2; i > 0; i--) {
@@ -424,14 +425,14 @@ public class TestDictionaryWriter
 
         DictionaryDecoder<int[]> dictionaryDecoder = getDictionaryDecoder(fallbackValuesWriter, INT_ADAPTER, new PlainValueDecoders.IntPlainValueDecoder());
 
-        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(bytes1.toByteArray())));
+        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(bytes1))));
         int[] values = new int[count];
         dictionaryDecoder.read(values, 0, count);
         for (int i = 0; i < count; i++) {
             assertThat(values[i]).isEqualTo(i % 50);
         }
 
-        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(bytes2.toByteArray())));
+        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(bytes2))));
         values = new int[count2];
         dictionaryDecoder.read(values, 0, count2);
         for (int i = count2; i > 0; i--) {
@@ -481,7 +482,7 @@ public class TestDictionaryWriter
 
         DictionaryDecoder<int[]> dictionaryDecoder = getDictionaryDecoder(fallbackValuesWriter, INT_ADAPTER, new PlainValueDecoders.IntPlainValueDecoder());
 
-        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(bytes1.toByteArray())));
+        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(bytes1))));
         int[] values = new int[count];
         dictionaryDecoder.read(values, 0, count);
         for (int i = 0; i < count; i++) {
@@ -489,7 +490,7 @@ public class TestDictionaryWriter
             assertThat(back).isEqualTo(i % 50);
         }
 
-        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(bytes2.toByteArray())));
+        dictionaryDecoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(bytes2))));
         values = new int[count2];
         dictionaryDecoder.read(values, 0, count2);
         for (int i = count2; i > 0; i--) {
@@ -527,7 +528,7 @@ public class TestDictionaryWriter
             assertThat(fallbackValuesWriter.getEncoding()).isEqualTo(i < fallBackThreshold ? getDictionaryEncoding() : PLAIN);
         }
 
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         long[] values = new long[100];
         decoder.read(values, 0, 100);
         for (int i = 0; i < 100; i++) {
@@ -535,7 +536,7 @@ public class TestDictionaryWriter
         }
 
         // Test skip with plain encoding
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         values = new long[1];
         for (int i = 0; i < 100; i += 2) {
             decoder.read(values, 0, 1);
@@ -544,7 +545,7 @@ public class TestDictionaryWriter
         }
 
         // Test skip-n with plain encoding
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         int skipcount;
         for (int i = 0; i < 100; i += skipcount + 1) {
             decoder.read(values, 0, 1);
@@ -563,7 +564,7 @@ public class TestDictionaryWriter
             assertThat(fallbackValuesWriter.getEncoding()).isEqualTo(i < fallBackThreshold ? getDictionaryEncoding() : PLAIN);
         }
 
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         long[] values = new long[100];
         decoder.read(values, 0, 100);
         for (int i = 0; i < 100; i++) {
@@ -572,7 +573,7 @@ public class TestDictionaryWriter
 
         // Test skip with plain encoding
         values = new long[1];
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         for (int i = 0; i < 100; i += 2) {
             decoder.read(values, 0, 1);
             assertThat(Double.longBitsToDouble(values[0])).isEqualTo(i);
@@ -580,7 +581,7 @@ public class TestDictionaryWriter
         }
 
         // Test skip-n with plain encoding
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         int skipcount;
         for (int i = 0; i < 100; i += skipcount + 1) {
             decoder.read(values, 0, 1);
@@ -599,7 +600,7 @@ public class TestDictionaryWriter
             assertThat(fallbackValuesWriter.getEncoding()).isEqualTo(i < fallBackThreshold ? getDictionaryEncoding() : PLAIN);
         }
 
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         int[] values = new int[100];
         decoder.read(values, 0, 100);
         for (int i = 0; i < 100; i++) {
@@ -608,7 +609,7 @@ public class TestDictionaryWriter
 
         // Test skip with plain encoding
         values = new int[1];
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         for (int i = 0; i < 100; i += 2) {
             decoder.read(values, 0, 1);
             assertThat(values[0]).isEqualTo(i);
@@ -616,7 +617,7 @@ public class TestDictionaryWriter
         }
 
         // Test skip-n with plain encoding
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         int skipcount;
         for (int i = 0; i < 100; i += skipcount + 1) {
             decoder.read(values, 0, 1);
@@ -635,7 +636,7 @@ public class TestDictionaryWriter
             assertThat(fallbackValuesWriter.getEncoding()).isEqualTo(i < fallBackThreshold ? getDictionaryEncoding() : PLAIN);
         }
 
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         int[] values = new int[100];
         decoder.read(values, 0, 100);
         for (int i = 0; i < 100; i++) {
@@ -644,7 +645,7 @@ public class TestDictionaryWriter
 
         // Test skip with plain encoding
         values = new int[1];
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         for (int i = 0; i < 100; i += 2) {
             decoder.read(values, 0, 1);
             assertThat(Float.intBitsToFloat(values[0])).isEqualTo(i);
@@ -652,7 +653,7 @@ public class TestDictionaryWriter
         }
 
         // Test skip-n with plain encoding
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(fallbackValuesWriter.getBytes().toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(fallbackValuesWriter.getBytes()))));
         int skipcount;
         for (int i = 0; i < 100; i += skipcount + 1) {
             decoder.read(values, 0, 1);
@@ -672,7 +673,7 @@ public class TestDictionaryWriter
     private static void checkDistinct(int count, BytesInput bytes, ValueDecoder<BinaryBuffer> decoder, String prefix)
             throws IOException
     {
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(bytes.toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(bytes))));
         BinaryBuffer buffer = new BinaryBuffer(count);
         decoder.read(buffer, 0, count);
         Slice values = buffer.asSlice();
@@ -688,7 +689,7 @@ public class TestDictionaryWriter
     private static void checkRepeated(int count, BytesInput bytes, ValueDecoder<BinaryBuffer> decoder, String prefix)
             throws IOException
     {
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(bytes.toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(bytes))));
         BinaryBuffer buffer = new BinaryBuffer(count);
         decoder.read(buffer, 0, count);
         Slice values = buffer.asSlice();
@@ -704,7 +705,7 @@ public class TestDictionaryWriter
     private static void checkRepeatedFixed(int count, BytesInput bytes, ValueDecoder<long[]> decoder, int base)
             throws IOException
     {
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(bytes.toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(bytes))));
         long[] values = new long[count * 2];
         decoder.read(values, 0, count);
         for (int i = 0; i < count; i++) {
@@ -716,7 +717,7 @@ public class TestDictionaryWriter
     private static void checkDistinctFixed(int count, BytesInput bytes, ValueDecoder<long[]> decoder, int base)
             throws IOException
     {
-        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(bytes.toByteArray())));
+        decoder.init(new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(bytes))));
         long[] values = new long[count * 2];
         decoder.read(values, 0, count);
         for (int i = 0; i < count; i++) {
@@ -777,7 +778,7 @@ public class TestDictionaryWriter
     private static BytesInput getBytesAndCheckEncoding(ValuesWriter valuesWriter, Encoding encoding)
             throws IOException
     {
-        BytesInput bytes = BytesInput.copy(valuesWriter.getBytes());
+        BytesInput bytes = BytesInput.from(toByteArray(valuesWriter.getBytes()));
         assertThat(valuesWriter.getEncoding()).isEqualTo(encoding);
         valuesWriter.reset();
         return bytes;

@@ -43,6 +43,7 @@ import java.util.Optional;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static io.airlift.slice.Slices.utf8Slice;
 import static io.airlift.slice.Slices.wrappedBuffer;
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.parquet.writer.ParquetWriters.getValueWriter;
 import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.spi.type.BooleanType.BOOLEAN;
@@ -197,13 +198,13 @@ final class TestPrimitiveValueWriter
         try (PrimitiveValueWriter writer = createValueWriter(testCase, maxDictionaryPageSize)) {
             writer.write(block);
             // the data page is taken before the dictionary page, matching PrimitiveColumnWriter
-            byte[] pageBytes = writer.getBytes().toByteArray();
+            byte[] pageBytes = toByteArray(writer.getBytes());
             Statistics<?> statistics = writer.resetAndGetStatistics();
             DictionaryPage dictionaryPage = writer.toDictPageAndClose();
             if (dictionaryPage == null) {
                 return new WriteResult(pageBytes, statistics, 0, new byte[0]);
             }
-            return new WriteResult(pageBytes, statistics, dictionaryPage.getDictionarySize(), dictionaryPage.getBytes().toByteArray());
+            return new WriteResult(pageBytes, statistics, dictionaryPage.getDictionarySize(), toByteArray(dictionaryPage.getBytes()));
         }
     }
 

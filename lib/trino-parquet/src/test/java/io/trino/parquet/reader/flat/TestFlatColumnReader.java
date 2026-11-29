@@ -54,6 +54,7 @@ import static io.trino.parquet.ParquetEncoding.BIT_PACKED;
 import static io.trino.parquet.ParquetEncoding.PLAIN;
 import static io.trino.parquet.ParquetEncoding.RLE;
 import static io.trino.parquet.ParquetEncoding.RLE_DICTIONARY;
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.parquet.reader.TestingColumnReader.DataPageVersion.V1;
 import static io.trino.parquet.reader.TestingColumnReader.getDictionaryPage;
 import static io.trino.parquet.reader.TestingValuesWriters.getValuesWriter;
@@ -454,7 +455,7 @@ public class TestFlatColumnReader
     {
         ValuesWriter writer = getValuesWriter(PLAIN, INT32, OptionalInt.empty());
         writer.writeInteger(42);
-        byte[] valueBytes = writer.getBytes().toByteArray();
+        byte[] valueBytes = toByteArray(writer.getBytes());
         List<DataPage> pages = ImmutableList.of(new DataPageV1(
                 Slices.wrappedBuffer(valueBytes),
                 1,
@@ -474,7 +475,7 @@ public class TestFlatColumnReader
         for (int value : values) {
             writer.writeInteger(value);
         }
-        byte[] valueBytes = writer.getBytes().toByteArray();
+        byte[] valueBytes = toByteArray(writer.getBytes());
         return new DataPageV1(
                 Slices.wrappedBuffer(valueBytes),
                 values.length,
@@ -530,7 +531,7 @@ public class TestFlatColumnReader
     {
         RunLengthBitPackingHybridValuesWriter nullsWriter = new RunLengthBitPackingHybridValuesWriter(1, 1, 1, HeapByteBufferAllocator.getInstance());
         nullsWriter.writeInteger(0);
-        byte[] nullBytes = nullsWriter.getBytes().toByteArray();
+        byte[] nullBytes = toByteArray(nullsWriter.getBytes());
         List<DataPage> pages = ImmutableList.of(new DataPageV1(
                 Slices.wrappedBuffer(nullBytes),
                 1,

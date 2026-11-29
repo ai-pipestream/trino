@@ -22,6 +22,7 @@ import java.io.IOException;
 import java.util.Arrays;
 import java.util.Random;
 
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.parquet.reader.TestData.generateMixedData;
 import static io.trino.parquet.reader.flat.NullsDecoders.createNullsDecoder;
 import static io.trino.spi.block.Bitmap.isSet;
@@ -221,7 +222,7 @@ public class TestNullsDecoder
         for (int i = 0; i < N; i++) {
             encoder.writeInt(values[i] ? 1 : 0);
         }
-        return encoder.toBytes().toByteArray();
+        return toByteArray(encoder.toBytes());
     }
 
     private static boolean[] toBooleanArray(long[] values, int length)

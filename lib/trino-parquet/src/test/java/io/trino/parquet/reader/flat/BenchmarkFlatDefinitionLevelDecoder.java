@@ -31,6 +31,7 @@ import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
 import static io.trino.jmh.Benchmarks.benchmark;
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.parquet.reader.TestData.generateMixedData;
 import static io.trino.parquet.reader.flat.NullsDecoders.createNullsDecoder;
 import static io.trino.spi.block.Bitmap.setBits;
@@ -161,7 +162,7 @@ public class BenchmarkFlatDefinitionLevelDecoder
             Random random = new Random(1);
             RunLengthBitPackingHybridEncoder encoder = new RunLengthBitPackingHybridEncoder(1, size, size, HeapByteBufferAllocator.getInstance());
             generate(encoder, random, size);
-            return encoder.toBytes().toByteArray();
+            return toByteArray(encoder.toBytes());
         }
 
         DataGenerator() {}

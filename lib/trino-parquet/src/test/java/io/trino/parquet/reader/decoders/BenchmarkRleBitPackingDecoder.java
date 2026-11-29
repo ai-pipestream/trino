@@ -37,6 +37,7 @@ import java.io.IOException;
 import java.io.UncheckedIOException;
 
 import static io.trino.jmh.Benchmarks.benchmark;
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static java.lang.Math.min;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -73,7 +74,7 @@ public class BenchmarkRleBitPackingDecoder
         for (int value : generateDataBatch(MAX_VALUES)) {
             writer.writeInteger(value);
         }
-        inputSlice = getInputSlice(writer.getBytes().toByteArray());
+        inputSlice = getInputSlice(toByteArray(writer.getBytes()));
         output = new int[READ_BATCH_SIZE];
     }
 

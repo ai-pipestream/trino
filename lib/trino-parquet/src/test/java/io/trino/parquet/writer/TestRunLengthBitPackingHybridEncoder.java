@@ -25,6 +25,7 @@ import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static org.apache.parquet.bytes.BytesUtils.readIntLittleEndianOnOneByte;
 import static org.apache.parquet.bytes.BytesUtils.readIntLittleEndianOnTwoBytes;
 import static org.apache.parquet.bytes.BytesUtils.readUnsignedVarInt;
@@ -41,7 +42,7 @@ public class TestRunLengthBitPackingHybridEncoder
         writeRepeatedValue(encoder, 4, 100, useWriteRepeated);
         writeRepeatedValue(encoder, 5, 100, useWriteRepeated);
 
-        ByteArrayInputStream is = new ByteArrayInputStream(encoder.toBytes().toByteArray());
+        ByteArrayInputStream is = new ByteArrayInputStream(toByteArray(encoder.toBytes()));
 
         // header = 100 << 1 = 200
         assertThat(readUnsignedVarInt(is)).isEqualTo(200);
@@ -69,7 +70,7 @@ public class TestRunLengthBitPackingHybridEncoder
         RunLengthBitPackingHybridEncoder encoder = getRunLengthBitPackingHybridEncoder();
         writeRepeatedValue(encoder, 0, 10, useWriteRepeated);
 
-        ByteArrayInputStream is = new ByteArrayInputStream(encoder.toBytes().toByteArray());
+        ByteArrayInputStream is = new ByteArrayInputStream(toByteArray(encoder.toBytes()));
 
         // header = 10 << 1 = 20
         assertThat(readUnsignedVarInt(is)).isEqualTo(20);
@@ -88,7 +89,7 @@ public class TestRunLengthBitPackingHybridEncoder
         RunLengthBitPackingHybridEncoder encoder = getRunLengthBitPackingHybridEncoder(0, 64);
         writeRepeatedValue(encoder, 0, 10, useWriteRepeated);
 
-        ByteArrayInputStream is = new ByteArrayInputStream(encoder.toBytes().toByteArray());
+        ByteArrayInputStream is = new ByteArrayInputStream(toByteArray(encoder.toBytes()));
 
         // header = 10 << 1 = 20
         assertThat(readUnsignedVarInt(is)).isEqualTo(20);
@@ -106,7 +107,7 @@ public class TestRunLengthBitPackingHybridEncoder
             encoder.writeInt(i % 3);
         }
 
-        ByteArrayInputStream is = new ByteArrayInputStream(encoder.toBytes().toByteArray());
+        ByteArrayInputStream is = new ByteArrayInputStream(toByteArray(encoder.toBytes()));
 
         // header = ((104/8) << 1) | 1 = 27
         assertThat(readUnsignedVarInt(is)).isEqualTo(27);
@@ -131,7 +132,7 @@ public class TestRunLengthBitPackingHybridEncoder
             encoder.writeInt(i % 3);
         }
 
-        ByteArrayInputStream is = new ByteArrayInputStream(encoder.toBytes().toByteArray());
+        ByteArrayInputStream is = new ByteArrayInputStream(toByteArray(encoder.toBytes()));
 
         // 504 is the max number of values in a bit packed run
         // that still has a header of 1 byte
@@ -175,7 +176,7 @@ public class TestRunLengthBitPackingHybridEncoder
         // lots more repeated values, that should be rle-encoded
         writeRepeatedValue(encoder, 2, 100, useWriteRepeated);
 
-        ByteArrayInputStream is = new ByteArrayInputStream(encoder.toBytes().toByteArray());
+        ByteArrayInputStream is = new ByteArrayInputStream(toByteArray(encoder.toBytes()));
 
         // header = ((8/8) << 1) | 1 = 3
         assertThat(readUnsignedVarInt(is)).isEqualTo(3);
@@ -201,7 +202,7 @@ public class TestRunLengthBitPackingHybridEncoder
             encoder.writeInt(i + 1);
         }
 
-        ByteArrayInputStream is = new ByteArrayInputStream(encoder.toBytes().toByteArray());
+        ByteArrayInputStream is = new ByteArrayInputStream(toByteArray(encoder.toBytes()));
 
         // header = ((16/8) << 1) | 1 = 5
         assertThat(readUnsignedVarInt(is)).isEqualTo(5);
@@ -236,7 +237,7 @@ public class TestRunLengthBitPackingHybridEncoder
         // followed by a different rle
         writeRepeatedValue(encoder, 5, 8, useWriteRepeated);
 
-        ByteArrayInputStream is = new ByteArrayInputStream(encoder.toBytes().toByteArray());
+        ByteArrayInputStream is = new ByteArrayInputStream(toByteArray(encoder.toBytes()));
 
         // header = 25 << 1 = 50
         assertThat(readUnsignedVarInt(is)).isEqualTo(50);

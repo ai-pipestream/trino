@@ -61,6 +61,7 @@ import java.util.stream.Stream;
 import static com.google.common.base.MoreObjects.toStringHelper;
 import static com.google.common.base.Verify.verify;
 import static com.google.common.collect.ImmutableList.toImmutableList;
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.parquet.ParquetTestUtils.toTrinoDictionaryPage;
 import static io.trino.parquet.ParquetTypeUtils.getParquetEncoding;
 import static io.trino.parquet.reader.TestingRowRanges.toRowRange;
@@ -652,7 +653,7 @@ public abstract class AbstractColumnReaderRowRangesTest
             for (int value : values) {
                 encoder.writeInt(value);
             }
-            return encoder.toBytes().toByteArray();
+            return toByteArray(encoder.toBytes());
         }
         catch (IOException e) {
             throw new UncheckedIOException(e);
@@ -665,7 +666,7 @@ public abstract class AbstractColumnReaderRowRangesTest
             for (int i = 0; i < valueCount; i++) {
                 encoder.writeInteger(values[i]);
             }
-            return encoder.getBytes().toByteArray();
+            return toByteArray(encoder.getBytes());
         }
         catch (IOException e) {
             throw new UncheckedIOException(e);

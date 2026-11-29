@@ -34,6 +34,7 @@ import io.trino.spi.predicate.TupleDomain;
 import io.trino.spi.type.MapType;
 import io.trino.spi.type.Type;
 import io.trino.spi.type.TypeOperators;
+import org.apache.parquet.bytes.BytesInput;
 import org.apache.parquet.column.ColumnDescriptor;
 import org.apache.parquet.format.CompressionCodec;
 import org.apache.parquet.io.MessageColumnIO;
@@ -70,6 +71,7 @@ import static io.trino.spi.block.Bitmap.wordsForBits;
 import static io.trino.spi.block.MapBlock.fromKeyValueBlock;
 import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.spi.type.TypeUtils.writeNativeValue;
+import static java.lang.Math.toIntExact;
 import static java.util.Locale.ENGLISH;
 import static org.joda.time.DateTimeZone.UTC;
 
@@ -373,11 +375,19 @@ public class ParquetTestUtils
         return blockBuilder.build();
     }
 
+    public static byte[] toByteArray(BytesInput bytesInput)
+            throws IOException
+    {
+        ByteArrayOutputStream outputStream = new ByteArrayOutputStream(toIntExact(bytesInput.size()));
+        bytesInput.writeAllTo(outputStream);
+        return outputStream.toByteArray();
+    }
+
     public static DictionaryPage toTrinoDictionaryPage(org.apache.parquet.column.page.DictionaryPage dictionary)
     {
         try {
             return new DictionaryPage(
-                    Slices.wrappedBuffer(dictionary.getBytes().toByteArray()),
+                    Slices.wrappedBuffer(toByteArray(dictionary.getBytes())),
                     dictionary.getDictionarySize(),
                     getParquetEncoding(dictionary.getEncoding()));
         }

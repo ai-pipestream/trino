@@ -56,6 +56,7 @@ import static io.trino.parquet.ParquetEncoding.BIT_PACKED;
 import static io.trino.parquet.ParquetEncoding.PLAIN_DICTIONARY;
 import static io.trino.parquet.ParquetEncoding.RLE;
 import static io.trino.parquet.ParquetEncoding.RLE_DICTIONARY;
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.parquet.ParquetTypeUtils.getParquetEncoding;
 import static io.trino.parquet.reader.TestingColumnReader.DataPageVersion.V1;
 import static io.trino.parquet.reader.TestingColumnReader.getDictionaryPage;
@@ -683,9 +684,9 @@ public abstract class AbstractColumnReaderTest
         for (int level : repetition) {
             repetitionWriter.writeInteger(level);
         }
-        byte[] repetitionBytes = repetitionWriter.getBytes().toByteArray();
-        byte[] definitionBytes = definitionWriter.getBytes().toByteArray();
-        byte[] valueBytes = writer.getBytes().toByteArray();
+        byte[] repetitionBytes = toByteArray(repetitionWriter.getBytes());
+        byte[] definitionBytes = toByteArray(definitionWriter.getBytes());
+        byte[] valueBytes = toByteArray(writer.getBytes());
         writer.reset();
 
         if (version == V1) {
@@ -759,7 +760,7 @@ public abstract class AbstractColumnReaderTest
     private DataPage createDataPage(DataPageVersion version, ParquetEncoding encoding, ValuesWriter writer, int valueCount, OptionalLong firstRowIndex)
             throws IOException
     {
-        byte[] valueBytes = writer.getBytes().toByteArray();
+        byte[] valueBytes = toByteArray(writer.getBytes());
         writer.reset();
         Slice slice = Slices.wrappedBuffer(valueBytes);
         if (version == V1) {

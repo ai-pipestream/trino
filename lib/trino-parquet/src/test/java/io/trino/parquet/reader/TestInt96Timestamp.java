@@ -52,6 +52,7 @@ import static io.airlift.slice.Slices.EMPTY_SLICE;
 import static io.trino.memory.context.AggregatedMemoryContext.newSimpleAggregatedMemoryContext;
 import static io.trino.parquet.ParquetEncoding.PLAIN;
 import static io.trino.parquet.ParquetTestUtils.createParquetReader;
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.parquet.reader.TestingColumnReader.encodeInt96Timestamp;
 import static io.trino.spi.type.TimestampType.TIMESTAMP_MICROS;
 import static io.trino.spi.type.TimestampType.TIMESTAMP_MILLIS;
@@ -155,7 +156,7 @@ public class TestInt96Timestamp
             writer.writeBytes(encodeInt96Timestamp(expectedEpochSeconds, nanos));
         }
 
-        Slice slice = Slices.wrappedBuffer(writer.getBytes().toByteArray());
+        Slice slice = Slices.wrappedBuffer(toByteArray(writer.getBytes()));
         DataPage dataPage = new DataPageV2(
                 valueCount,
                 0,

@@ -53,6 +53,7 @@ import static io.airlift.slice.Slices.EMPTY_SLICE;
 import static io.trino.memory.context.AggregatedMemoryContext.newSimpleAggregatedMemoryContext;
 import static io.trino.parquet.ParquetEncoding.PLAIN;
 import static io.trino.parquet.ParquetEncoding.RLE;
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.spi.type.IntegerType.INTEGER;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -168,9 +169,9 @@ public class BenchmarkNestedColumnReader
                 repetitionWriter.writeInteger(i % ARRAY_LENGTH == 0 ? 0 : 1);
             }
         }
-        byte[] repetitionBytes = repetitionWriter.getBytes().toByteArray();
-        byte[] definitionBytes = definitionWriter.getBytes().toByteArray();
-        byte[] valueBytes = valuesWriter.getBytes().toByteArray();
+        byte[] repetitionBytes = toByteArray(repetitionWriter.getBytes());
+        byte[] definitionBytes = toByteArray(definitionWriter.getBytes());
+        byte[] valueBytes = toByteArray(valuesWriter.getBytes());
 
         if (pageVersion == DataPageVersion.V1) {
             Slice slice = Slices.wrappedBuffer(Bytes.concat(repetitionBytes, definitionBytes, valueBytes));

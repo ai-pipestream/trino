@@ -38,6 +38,7 @@ import static io.trino.parquet.ParquetTestUtils.createArrayBlock;
 import static io.trino.parquet.ParquetTestUtils.createMapBlock;
 import static io.trino.parquet.ParquetTestUtils.createRowBlock;
 import static io.trino.parquet.ParquetTestUtils.generateGroupSizes;
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.parquet.writer.repdef.DefLevelWriterProvider.getRootDefinitionLevelWriter;
 import static io.trino.spi.block.ColumnarArray.toColumnarArray;
 import static io.trino.spi.block.ColumnarMap.toColumnarMap;
@@ -93,7 +94,7 @@ public class TestDefinitionLevelWriter
                 .getDefinitionLevelWriter(Optional.empty(), levelsWriter)
                 .writeDefinitionLevels();
 
-        byte[] bytes = levelsWriter.getBytes().toByteArray();
+        byte[] bytes = toByteArray(levelsWriter.getBytes());
         // 4 byte length of the levels, an RLE run header of (POSITIONS << 1) = 0x3F40 as ULEB128 (0xC0 0x7E), and the one byte level
         assertThat(bytes).containsExactly(3, 0, 0, 0, 0xC0, 0x7E, maxDefinitionLevel);
     }

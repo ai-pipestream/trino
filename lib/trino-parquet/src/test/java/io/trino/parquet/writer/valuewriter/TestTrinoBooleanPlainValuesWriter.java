@@ -19,6 +19,7 @@ import org.junit.jupiter.api.Test;
 import java.io.IOException;
 import java.util.Random;
 
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class TestTrinoBooleanPlainValuesWriter
@@ -42,7 +43,7 @@ public class TestTrinoBooleanPlainValuesWriter
                 position += bitCount;
             }
 
-            assertThat(packedWriter.getBytes().toByteArray()).isEqualTo(scalarWriter.getBytes().toByteArray());
+            assertThat(toByteArray(packedWriter.getBytes())).isEqualTo(toByteArray(scalarWriter.getBytes()));
         }
     }
 }

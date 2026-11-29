@@ -27,6 +27,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Random;
 
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static org.assertj.core.api.Assertions.assertThat;
 
 public class TestRunLengthBitPackingHybridValuesWriter
@@ -63,7 +64,7 @@ public class TestRunLengthBitPackingHybridValuesWriter
         RunLengthBitPackingHybridEncoder encoder = new RunLengthBitPackingHybridEncoder(bitWidth, 64000);
         writeInput(inputValues, encoder, useWriteRepeated);
         BytesInput encodedBytes = encoder.toBytes();
-        SimpleSliceInputStream input = new SimpleSliceInputStream(Slices.wrappedBuffer(encodedBytes.toByteArray()));
+        SimpleSliceInputStream input = new SimpleSliceInputStream(Slices.wrappedBuffer(toByteArray(encodedBytes)));
 
         RleBitPackingHybridDecoder decoder = new RleBitPackingHybridDecoder(bitWidth, true);
         decoder.init(input);

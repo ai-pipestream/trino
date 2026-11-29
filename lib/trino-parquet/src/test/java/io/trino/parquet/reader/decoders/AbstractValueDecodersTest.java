@@ -60,6 +60,7 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static io.trino.parquet.ParquetEncoding.PLAIN;
 import static io.trino.parquet.ParquetEncoding.PLAIN_DICTIONARY;
 import static io.trino.parquet.ParquetEncoding.RLE_DICTIONARY;
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.parquet.ValuesType.VALUES;
 import static io.trino.testing.DataProviders.cartesianProduct;
 import static io.trino.testing.DataProviders.concat;
@@ -157,7 +158,7 @@ public abstract class AbstractValueDecodersTest
     static DataBuffer getWrittenBuffer(ValuesWriter valuesWriter)
     {
         try {
-            Slice dataPage = Slices.wrappedBuffer(valuesWriter.getBytes().toByteArray());
+            Slice dataPage = Slices.wrappedBuffer(toByteArray(valuesWriter.getBytes()));
             DictionaryPage dictionaryPage = valuesWriter.toDictPageAndClose();
             return new DataBuffer(dataPage, dictionaryPage == null ? null : dictionaryPage.copy());
         }

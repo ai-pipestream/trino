@@ -29,6 +29,7 @@ import java.nio.ByteBuffer;
 import java.util.List;
 import java.util.Random;
 
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static java.lang.Math.max;
 import static org.apache.parquet.column.Encoding.DELTA_LENGTH_BYTE_ARRAY;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -66,7 +67,7 @@ public class TestDeltaLengthByteArrayValuesWriter
         }
 
         assertThat(writer.getEncoding()).isEqualTo(DELTA_LENGTH_BYTE_ARRAY);
-        assertThat(writer.getBytes().toByteArray()).isEqualTo(expectedBytes(values));
+        assertThat(toByteArray(writer.getBytes())).isEqualTo(expectedBytes(values));
         assertThat(allocator.largestAllocation).isLessThanOrEqualTo(MAXIMUM_SLAB_SIZE);
     }
 
@@ -83,7 +84,7 @@ public class TestDeltaLengthByteArrayValuesWriter
 
         List<Slice> secondPage = randomValues(1_900, 2_000);
         secondPage.forEach(writer::writeBytes);
-        assertThat(writer.getBytes().toByteArray()).isEqualTo(expectedBytes(secondPage));
+        assertThat(toByteArray(writer.getBytes())).isEqualTo(expectedBytes(secondPage));
         assertThat(allocator.largestAllocation).isLessThanOrEqualTo(MAXIMUM_SLAB_SIZE);
         assertThat(allocator.slabAllocations).isEqualTo(slabAllocations);
         writer.close();
@@ -96,13 +97,13 @@ public class TestDeltaLengthByteArrayValuesWriter
         DeltaLengthByteArrayValuesWriter writer = new DeltaLengthByteArrayValuesWriter(INITIAL_SIZE, PAGE_SIZE, new HeapByteBufferAllocator());
         List<Slice> firstPage = randomValues(2_000, 2_000);
         firstPage.forEach(writer::writeBytes);
-        assertThat(writer.getBytes().toByteArray()).isEqualTo(expectedBytes(firstPage));
+        assertThat(toByteArray(writer.getBytes())).isEqualTo(expectedBytes(firstPage));
         writer.reset();
 
         assertThat(writer.getBufferedSize()).isEqualTo(0);
         List<Slice> secondPage = randomValues(1_900, 2_000);
         secondPage.forEach(writer::writeBytes);
-        assertThat(writer.getBytes().toByteArray()).isEqualTo(expectedBytes(secondPage));
+        assertThat(toByteArray(writer.getBytes())).isEqualTo(expectedBytes(secondPage));
         writer.close();
     }
 

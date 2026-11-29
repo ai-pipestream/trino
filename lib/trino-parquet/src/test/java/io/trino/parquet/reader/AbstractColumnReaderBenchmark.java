@@ -41,6 +41,7 @@ import java.util.OptionalLong;
 import static io.trino.jmh.Benchmarks.benchmark;
 import static io.trino.memory.context.AggregatedMemoryContext.newSimpleAggregatedMemoryContext;
 import static io.trino.parquet.ParquetEncoding.RLE;
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.parquet.ParquetTypeUtils.getParquetEncoding;
 import static java.util.concurrent.TimeUnit.MILLISECONDS;
 import static java.util.concurrent.TimeUnit.SECONDS;
@@ -120,7 +121,7 @@ public abstract class AbstractColumnReaderBenchmark<VALUES>
     {
         Slice data;
         try {
-            data = Slices.wrappedBuffer(writer.getBytes().toByteArray());
+            data = Slices.wrappedBuffer(toByteArray(writer.getBytes()));
             writer.reset();
         }
         catch (IOException e) {

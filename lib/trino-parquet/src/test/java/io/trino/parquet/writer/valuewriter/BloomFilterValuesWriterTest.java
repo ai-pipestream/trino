@@ -28,6 +28,7 @@ import java.util.Optional;
 import java.util.Random;
 
 import static io.airlift.slice.Slices.wrappedBuffer;
+import static io.trino.parquet.ParquetTestUtils.toByteArray;
 import static io.trino.parquet.writer.valuewriter.BloomFilterValuesWriter.createBloomFilterValuesWriter;
 import static io.trino.testing.InterfaceTestUtils.assertAllMethodsOverridden;
 import static org.assertj.core.api.Assertions.assertThat;
@@ -61,8 +62,8 @@ public class BloomFilterValuesWriterTest
         byte[] expectedBytes = serialize(expected);
         assertThat(serialize(slices)).isEqualTo(expectedBytes);
         assertThat(serialize(ranges)).isEqualTo(expectedBytes);
-        assertThat(sliceWriter.getBytes().toByteArray()).isEqualTo(plainWriter.getBytes().toByteArray());
-        assertThat(rangeWriter.getBytes().toByteArray()).isEqualTo(plainRangeWriter.getBytes().toByteArray());
+        assertThat(toByteArray(sliceWriter.getBytes())).isEqualTo(toByteArray(plainWriter.getBytes()));
+        assertThat(toByteArray(rangeWriter.getBytes())).isEqualTo(toByteArray(plainRangeWriter.getBytes()));
     }
 
     private static byte[] serialize(BloomFilter filter)
