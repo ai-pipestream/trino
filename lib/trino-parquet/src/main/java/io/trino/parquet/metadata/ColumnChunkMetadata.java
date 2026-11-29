@@ -224,6 +224,7 @@ public abstract class ColumnChunkMetadata
         return encodingStats;
     }
 
+    @SuppressWarnings("deprecation")
     public boolean hasDictionaryPage()
     {
         decryptIfNeeded();
