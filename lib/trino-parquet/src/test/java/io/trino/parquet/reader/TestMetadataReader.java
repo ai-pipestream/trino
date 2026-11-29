@@ -304,8 +304,6 @@ public class TestMetadataReader
                 .isInstanceOfSatisfying(BinaryStatistics.class, columnStatistics -> {
                     // Stats ignored because we did not provide original type and provided min/max for BINARY
                     assertThat(columnStatistics.getNumNulls()).isEqualTo(13);
-                    assertThat(columnStatistics.getMin()).isNull();
-                    assertThat(columnStatistics.getMax()).isNull();
                     assertThat(columnStatistics.getMinBytes()).isNull();
                     assertThat(columnStatistics.getMaxBytes()).isNull();
                     assertThat(columnStatistics.genericGetMin()).isNull();
@@ -324,8 +322,6 @@ public class TestMetadataReader
                     assertThat(columnStatistics.isNumNullsSet()).isTrue();
                     assertThat(columnStatistics.getNumNulls()).isEqualTo(13);
 
-                    assertThat(columnStatistics.getMin().getBytes()).isEqualTo(new byte[] {'a'});
-                    assertThat(columnStatistics.getMax().getBytes()).isEqualTo(new byte[] {(byte) 0xC3, (byte) 0xA9});
                     assertThat(columnStatistics.getMinBytes()).isEqualTo(new byte[] {'a'});
                     assertThat(columnStatistics.getMaxBytes()).isEqualTo(new byte[] {(byte) 0xC3, (byte) 0xA9});
                     assertThat(columnStatistics.genericGetMin().getBytes()).isEqualTo(new byte[] {'a'});
@@ -424,22 +420,18 @@ public class TestMetadataReader
                     byte[] expectedMinBytes = expectedMin != null ? expectedMin.getBytes(UTF_8) : null;
                     assertThat(columnStatistics.getMinBytes()).isEqualTo(expectedMinBytes);
                     if (expectedMinBytes != null) {
-                        assertThat(columnStatistics.getMin().getBytes()).isEqualTo(expectedMinBytes);
                         assertThat(columnStatistics.genericGetMin().getBytes()).isEqualTo(expectedMinBytes);
                     }
                     else {
-                        assertThat(columnStatistics.getMin()).isNull();
                         assertThat(columnStatistics.genericGetMin()).isNull();
                     }
 
                     byte[] expectedMaxBytes = expectedMax != null ? expectedMax.getBytes(UTF_8) : null;
                     assertThat(columnStatistics.getMaxBytes()).isEqualTo(expectedMaxBytes);
                     if (expectedMaxBytes != null) {
-                        assertThat(columnStatistics.getMax().getBytes()).isEqualTo(expectedMaxBytes);
                         assertThat(columnStatistics.genericGetMax().getBytes()).isEqualTo(expectedMaxBytes);
                     }
                     else {
-                        assertThat(columnStatistics.getMax()).isNull();
                         assertThat(columnStatistics.genericGetMax()).isNull();
                     }
                 });
@@ -464,8 +456,6 @@ public class TestMetadataReader
                     assertThat(columnStatistics.isNumNullsSet()).isTrue();
                     assertThat(columnStatistics.getNumNulls()).isEqualTo(13);
 
-                    assertThat(columnStatistics.getMin().getBytes()).isEqualTo(new byte[] {'a'});
-                    assertThat(columnStatistics.getMax().getBytes()).isEqualTo(new byte[] {(byte) 0xC3, (byte) 0xA9});
                     assertThat(columnStatistics.getMinBytes()).isEqualTo(new byte[] {'a'});
                     assertThat(columnStatistics.getMaxBytes()).isEqualTo(new byte[] {(byte) 0xC3, (byte) 0xA9});
                     assertThat(columnStatistics.genericGetMin().getBytes()).isEqualTo(new byte[] {'a'});

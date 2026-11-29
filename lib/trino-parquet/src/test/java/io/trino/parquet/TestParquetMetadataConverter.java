@@ -13,7 +13,6 @@
  */
 package io.trino.parquet;
 
-import org.apache.parquet.column.statistics.BinaryStatistics;
 import org.apache.parquet.format.ConvertedType;
 import org.apache.parquet.format.LogicalType;
 import org.apache.parquet.format.SchemaElement;
@@ -69,9 +68,7 @@ class TestParquetMetadataConverter
         // min is a normal value
         byte[] normalMin = new byte[] {0x00, 0x01, 0x02};
 
-        BinaryStatistics binaryStats = new BinaryStatistics();
-        binaryStats.setMinMax(Binary.fromConstantByteArray(normalMin), Binary.fromConstantByteArray(allFF));
-        binaryStats.setNumNulls(5);
+        org.apache.parquet.column.statistics.Statistics<?> binaryStats = binaryStatistics(normalMin, allFF, 5);
 
         Statistics formatStats = toParquetStatistics(binaryStats, TRUNCATE_LENGTH);
 
@@ -98,9 +95,7 @@ class TestParquetMetadataConverter
         // max is a normal value
         byte[] normalMax = new byte[] {0x01, 0x02, 0x03};
 
-        BinaryStatistics binaryStats = new BinaryStatistics();
-        binaryStats.setMinMax(Binary.fromConstantByteArray(allZeros), Binary.fromConstantByteArray(normalMax));
-        binaryStats.setNumNulls(3);
+        org.apache.parquet.column.statistics.Statistics<?> binaryStats = binaryStatistics(allZeros, normalMax, 3);
 
         Statistics formatStats = toParquetStatistics(binaryStats, TRUNCATE_LENGTH);
 
@@ -126,9 +121,7 @@ class TestParquetMetadataConverter
         Arrays.fill(minValue, (byte) 0x10);
         Arrays.fill(maxValue, (byte) 0x20);
 
-        BinaryStatistics binaryStats = new BinaryStatistics();
-        binaryStats.setMinMax(Binary.fromConstantByteArray(minValue), Binary.fromConstantByteArray(maxValue));
-        binaryStats.setNumNulls(7);
+        org.apache.parquet.column.statistics.Statistics<?> binaryStats = binaryStatistics(minValue, maxValue, 7);
 
         Statistics formatStats = toParquetStatistics(binaryStats, TRUNCATE_LENGTH);
 
@@ -150,9 +143,7 @@ class TestParquetMetadataConverter
         Arrays.fill(minValue, (byte) 0x10);
         Arrays.fill(maxValue, (byte) 0x20);
 
-        BinaryStatistics binaryStats = new BinaryStatistics();
-        binaryStats.setMinMax(Binary.fromConstantByteArray(minValue), Binary.fromConstantByteArray(maxValue));
-        binaryStats.setNumNulls(2);
+        org.apache.parquet.column.statistics.Statistics<?> binaryStats = binaryStatistics(minValue, maxValue, 2);
 
         Statistics formatStats = toParquetStatistics(binaryStats, TRUNCATE_LENGTH);
 
@@ -176,9 +167,7 @@ class TestParquetMetadataConverter
         Arrays.fill(allZeros, (byte) 0x00);
         Arrays.fill(allOnes, (byte) 0xFF);
 
-        BinaryStatistics binaryStats = new BinaryStatistics();
-        binaryStats.setMinMax(Binary.fromConstantByteArray(allZeros), Binary.fromConstantByteArray(allOnes));
-        binaryStats.setNumNulls(10);
+        org.apache.parquet.column.statistics.Statistics<?> binaryStats = binaryStatistics(allZeros, allOnes, 10);
 
         Statistics formatStats = toParquetStatistics(binaryStats, TRUNCATE_LENGTH);
 
@@ -311,6 +300,16 @@ class TestParquetMetadataConverter
 
         assertGeospatialStatisticsOmitExactSingleValue(geometry);
         assertGeospatialStatisticsOmitExactSingleValue(geography);
+    }
+
+    private static org.apache.parquet.column.statistics.Statistics<?> binaryStatistics(byte[] min, byte[] max, long nullCount)
+    {
+        PrimitiveType type = Types.optional(PrimitiveType.PrimitiveTypeName.BINARY).named("binary");
+        return org.apache.parquet.column.statistics.Statistics.getBuilderForReading(type)
+                .withMin(min)
+                .withMax(max)
+                .withNumNulls(nullCount)
+                .build();
     }
 
     private static void assertGeospatialStatisticsOmitExactSingleValue(PrimitiveType type)
