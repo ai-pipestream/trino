@@ -17,6 +17,8 @@ import io.trino.parquet.reader.SimpleSliceInputStream;
 import org.apache.parquet.column.values.bitpacking.BytePacker;
 import org.apache.parquet.column.values.bitpacking.Packer;
 
+import java.nio.ByteBuffer;
+
 import static com.google.common.base.Preconditions.checkArgument;
 
 class ApacheParquetIntUnpacker
@@ -36,9 +38,10 @@ class ApacheParquetIntUnpacker
     {
         int byteWidth = bitWidth * 8 / Byte.SIZE;
         byte[] buffer = new byte[byteWidth];
+        ByteBuffer byteBuffer = ByteBuffer.wrap(buffer);
         for (int i = outputOffset; i < outputOffset + length; i += 8) {
             input.readBytes(buffer, 0, byteWidth);
-            delegate.unpack8Values(buffer, 0, output, i);
+            delegate.unpack8Values(byteBuffer, 0, output, i);
         }
     }
 
@@ -46,9 +49,10 @@ class ApacheParquetIntUnpacker
     {
         int byteWidth = bitWidth * 32 / Byte.SIZE;
         byte[] buffer = new byte[byteWidth];
+        ByteBuffer byteBuffer = ByteBuffer.wrap(buffer);
         for (int i = outputOffset; i < outputOffset + length; i += 32) {
             input.readBytes(buffer, 0, byteWidth);
-            delegate.unpack32Values(buffer, 0, outputBuffer, 0);
+            delegate.unpack32Values(byteBuffer, 0, outputBuffer, 0);
             for (int j = 0; j < 32; j++) {
                 output[i + j] += output[i + j - 1] + outputBuffer[j];
             }

@@ -17,6 +17,8 @@ import io.trino.parquet.reader.SimpleSliceInputStream;
 import org.apache.parquet.column.values.bitpacking.BytePacker;
 import org.apache.parquet.column.values.bitpacking.Packer;
 
+import java.nio.ByteBuffer;
+
 import static com.google.common.base.Preconditions.checkArgument;
 
 class ApacheParquetShortUnpacker
@@ -24,6 +26,7 @@ class ApacheParquetShortUnpacker
     private final BytePacker delegate;
     private final int byteWidth;
     private final byte[] buffer;
+    private final ByteBuffer byteBuffer;
     private final int[] outputBuffer = new int[32];
 
     public ApacheParquetShortUnpacker(int bitWidth)
@@ -31,6 +34,7 @@ class ApacheParquetShortUnpacker
         checkArgument(bitWidth >= 0 && bitWidth <= 17, "bitWidth %s should be in the range 0-17", bitWidth);
         this.byteWidth = bitWidth * 32 / Byte.SIZE;
         this.buffer = new byte[byteWidth];
+        this.byteBuffer = ByteBuffer.wrap(buffer);
         this.delegate = Packer.LITTLE_ENDIAN.newBytePacker(bitWidth);
     }
 
@@ -38,7 +42,7 @@ class ApacheParquetShortUnpacker
     {
         for (int i = outputOffset; i < outputOffset + length; i += 32) {
             input.readBytes(buffer, 0, byteWidth);
-            delegate.unpack32Values(buffer, 0, outputBuffer, 0);
+            delegate.unpack32Values(byteBuffer, 0, outputBuffer, 0);
             for (int j = 0; j < 32; j++) {
                 output[i + j] += (short) (output[i + j - 1] + (short) outputBuffer[j]);
             }
