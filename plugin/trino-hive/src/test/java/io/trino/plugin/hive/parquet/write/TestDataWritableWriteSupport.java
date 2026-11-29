@@ -43,7 +43,9 @@ class TestDataWritableWriteSupport
         this.dateTimeZone = requireNonNull(dateTimeZone, "dateTimeZone is null");
     }
 
+    // Deprecated in WriteSupport, but still abstract there
     @Override
+    @SuppressWarnings("deprecation")
     public WriteContext init(Configuration configuration)
     {
         schema = DataWritableWriteSupport.getSchema(configuration);
