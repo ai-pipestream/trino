@@ -20,6 +20,7 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.EnumValueDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor;
+import com.google.protobuf.Descriptors.OneofDescriptor;
 import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.Timestamp;
 import com.google.protobuf.UninitializedMessageException;
@@ -52,6 +53,7 @@ import static com.google.protobuf.util.Timestamps.checkValid;
 import static io.trino.decoder.protobuf.ProtobufErrorCode.INVALID_TIMESTAMP;
 import static io.trino.spi.StandardErrorCode.CONSTRAINT_VIOLATION;
 import static io.trino.spi.StandardErrorCode.GENERIC_INTERNAL_ERROR;
+import static io.trino.spi.StandardErrorCode.NOT_SUPPORTED;
 import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.spi.type.BooleanType.BOOLEAN;
 import static io.trino.spi.type.DoubleType.DOUBLE;
@@ -82,7 +84,9 @@ public class ProtobufRowEncoder
             checkArgument(columnHandle.getFormatHint() == null, "formatHint must be null");
             checkArgument(columnHandle.getDataFormat() == null, "dataFormat must be null");
 
-            checkArgument(isSupportedType(columnHandle.getType()), "Unsupported column type '%s' for column '%s'", columnHandle.getType(), columnHandle.getName());
+            if (!isSupportedType(columnHandle.getType())) {
+                throw new TrinoException(NOT_SUPPORTED, format("Unsupported column type '%s' for column '%s'", columnHandle.getType(), columnHandle.getName()));
+            }
         }
         this.descriptor = requireNonNull(descriptor, "descriptor is null");
         this.messageBuilder = DynamicMessage.newBuilder(this.descriptor);
@@ -126,10 +130,10 @@ public class ProtobufRowEncoder
     protected void appendNullValue()
     {
         // a field that tracks presence is left unset, which decodes as NULL; the others have no value for NULL
-        checkNullAllowed(findField(columnHandles.get(currentColumnIndex).getMapping()));
+        checkNullAllowed(findField(descriptor, columnHandles.get(currentColumnIndex).getMapping()));
     }
 
-    private FieldDescriptor findField(String columnMapping)
+    private static FieldDescriptor findField(Descriptor descriptor, String columnMapping)
     {
         List<String> columnPath = Splitter.on("/")
                 .omitEmptyStrings()
@@ -139,8 +143,7 @@ public class ProtobufRowEncoder
         checkState(fieldDescriptor != null, "Unknown Field %s", columnPath.get(0));
         if (columnPath.size() == 2) {
             checkState(fieldDescriptor.getJavaType() == MESSAGE, "Expected MESSAGE type, but got: %s", fieldDescriptor.getJavaType());
-            fieldDescriptor = fieldDescriptor.getMessageType().findFieldByName(columnPath.get(1));
-            checkState(fieldDescriptor != null, "Unknown Field %s", columnPath.get(1));
+            return findField(fieldDescriptor.getMessageType(), columnPath.get(1));
         }
         return fieldDescriptor;
     }
@@ -404,7 +407,21 @@ public class ProtobufRowEncoder
                 value = toEnumValue(fieldDescriptor, value);
             }
         }
+        checkOnlyMemberOfOneof(fieldDescriptor, builder);
         builder.setField(fieldDescriptor, value);
+    }
+
+    private static void checkOnlyMemberOfOneof(FieldDescriptor fieldDescriptor, DynamicMessage.Builder builder)
+    {
+        OneofDescriptor oneof = fieldDescriptor.getRealContainingOneof();
+        if (oneof == null || !builder.hasOneof(oneof)) {
+            return;
+        }
+        // setting a member of a oneof clears the others, whose values would be lost
+        FieldDescriptor currentMember = builder.getOneofFieldDescriptor(oneof);
+        if (currentMember != fieldDescriptor) {
+            throw new TrinoException(CONSTRAINT_VIOLATION, format("Protobuf fields '%s' and '%s' cannot both have a value, as they are members of the same oneof", currentMember.getFullName(), fieldDescriptor.getFullName()));
+        }
     }
 
     private static EnumValueDescriptor toEnumValue(FieldDescriptor fieldDescriptor, Object value)

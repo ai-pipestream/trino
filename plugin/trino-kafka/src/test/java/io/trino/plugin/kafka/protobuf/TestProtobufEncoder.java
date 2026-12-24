@@ -56,6 +56,7 @@ import static io.trino.decoder.protobuf.ProtobufUtils.getFileDescriptor;
 import static io.trino.decoder.protobuf.ProtobufUtils.getProtoFile;
 import static io.trino.plugin.kafka.encoder.KafkaFieldType.MESSAGE;
 import static io.trino.spi.StandardErrorCode.CONSTRAINT_VIOLATION;
+import static io.trino.spi.StandardErrorCode.NOT_SUPPORTED;
 import static io.trino.spi.block.ArrayBlock.fromElementBlock;
 import static io.trino.spi.block.RowBlock.fromFieldBlocks;
 import static io.trino.spi.type.BigintType.BIGINT;
@@ -72,6 +73,7 @@ import static io.trino.spi.type.VarcharType.VARCHAR;
 import static io.trino.spi.type.VarcharType.createVarcharType;
 import static io.trino.testing.DateTimeTestingUtils.sqlTimestampOf;
 import static io.trino.type.InternalTypeManager.TESTING_TYPE_MANAGER;
+import static io.trino.type.JsonType.JSON;
 import static java.lang.Float.floatToIntBits;
 import static java.lang.Math.PI;
 import static java.lang.Math.floorDiv;
@@ -671,6 +673,131 @@ public class TestProtobufEncoder
         assertThatThrownBy(nullEncoder::toByteArray)
                 .isInstanceOfSatisfying(TrinoException.class, e -> assertThat(e.getErrorCode()).isEqualTo(CONSTRAINT_VIOLATION.toErrorCode()))
                 .hasMessage("Protobuf message 'schema' cannot be written: Message missing required fields: child");
+    }
+
+    @Test
+    public void testNullValueOfDeeplyNestedField()
+    {
+        Descriptor descriptor = getFileDescriptor(
+                """
+                syntax = "proto3";
+                message schema {
+                  Outer outer = 1;
+                  message Outer {
+                    Inner inner = 1;
+                  }
+                  message Inner {
+                    string name = 1;
+                    optional string note = 2;
+                  }
+                }
+                """).findMessageTypeByName(DEFAULT_MESSAGE);
+        EncoderColumnHandle nameColumn = createEncoderColumnHandle("name", VARCHAR, "outer/inner/name");
+        EncoderColumnHandle noteColumn = createEncoderColumnHandle("note", VARCHAR, "outer/inner/note");
+
+        RowEncoder encoder = new ProtobufRowEncoder(descriptor, TestingConnectorSession.SESSION, ImmutableList.of(nameColumn, noteColumn));
+        encoder.appendColumnValue(nativeValueBlock(VARCHAR, utf8Slice("Trino")), 0);
+        encoder.appendColumnValue(nullBlock(VARCHAR), 0);
+        Descriptor outer = descriptor.findNestedTypeByName("Outer");
+        Descriptor inner = descriptor.findNestedTypeByName("Inner");
+        assertThat(encoder.toByteArray()).isEqualTo(DynamicMessage.newBuilder(descriptor)
+                .setField(descriptor.findFieldByName("outer"), DynamicMessage.newBuilder(outer)
+                        .setField(outer.findFieldByName("inner"), DynamicMessage.newBuilder(inner)
+                                .setField(inner.findFieldByName("name"), "Trino")
+                                .build())
+                        .build())
+                .build()
+                .toByteArray());
+
+        assertNullRejected(descriptor, nameColumn, nullBlock(VARCHAR), "NULL value not allowed for protobuf field 'schema.Inner.name', which does not track presence; declare it optional to allow NULL");
+    }
+
+    @Test
+    public void testOneofMembers()
+    {
+        Descriptor descriptor = getFileDescriptor(
+                """
+                syntax = "proto3";
+                message schema {
+                  oneof choice {
+                    string text = 1;
+                    int64 number = 2;
+                    Detail detail = 3;
+                  }
+                  message Detail {
+                    string note = 1;
+                    string label = 2;
+                  }
+                }
+                """).findMessageTypeByName(DEFAULT_MESSAGE);
+        EncoderColumnHandle textColumn = createEncoderColumnHandle("text", VARCHAR, "text");
+        EncoderColumnHandle numberColumn = createEncoderColumnHandle("number", BIGINT, "number");
+        EncoderColumnHandle noteColumn = createEncoderColumnHandle("note", VARCHAR, "detail/note");
+        EncoderColumnHandle labelColumn = createEncoderColumnHandle("label", VARCHAR, "detail/label");
+
+        // one member has a value, which is set by several columns
+        RowEncoder encoder = new ProtobufRowEncoder(descriptor, TestingConnectorSession.SESSION, ImmutableList.of(textColumn, noteColumn, labelColumn));
+        encoder.appendColumnValue(nullBlock(VARCHAR), 0);
+        encoder.appendColumnValue(nativeValueBlock(VARCHAR, utf8Slice("a")), 0);
+        encoder.appendColumnValue(nativeValueBlock(VARCHAR, utf8Slice("b")), 0);
+        Descriptor detail = descriptor.findNestedTypeByName("Detail");
+        assertThat(encoder.toByteArray()).isEqualTo(DynamicMessage.newBuilder(descriptor)
+                .setField(descriptor.findFieldByName("detail"), DynamicMessage.newBuilder(detail)
+                        .setField(detail.findFieldByName("note"), "a")
+                        .setField(detail.findFieldByName("label"), "b")
+                        .build())
+                .build()
+                .toByteArray());
+
+        // a message can only hold one of two values
+        RowEncoder conflictingEncoder = new ProtobufRowEncoder(descriptor, TestingConnectorSession.SESSION, ImmutableList.of(textColumn, numberColumn));
+        conflictingEncoder.appendColumnValue(nativeValueBlock(VARCHAR, utf8Slice("")), 0);
+        assertThatThrownBy(() -> conflictingEncoder.appendColumnValue(nativeValueBlock(BIGINT, 0L), 0))
+                .isInstanceOfSatisfying(TrinoException.class, e -> assertThat(e.getErrorCode()).isEqualTo(CONSTRAINT_VIOLATION.toErrorCode()))
+                .hasMessage("Protobuf fields 'schema.text' and 'schema.number' cannot both have a value, as they are members of the same oneof");
+    }
+
+    @Test
+    public void testOneofMembersInRow()
+    {
+        Descriptor descriptor = getFileDescriptor(
+                """
+                syntax = "proto3";
+                message schema {
+                  message Detail {
+                    oneof choice {
+                      string text = 1;
+                      int64 number = 2;
+                    }
+                  }
+                  Detail detail = 1;
+                }
+                """).findMessageTypeByName(DEFAULT_MESSAGE);
+        RowType detailType = RowType.from(ImmutableList.of(RowType.field("text", VARCHAR), RowType.field("number", BIGINT)));
+        EncoderColumnHandle detailColumn = createEncoderColumnHandle("detail", detailType, "detail");
+
+        RowEncoder encoder = new ProtobufRowEncoder(descriptor, TestingConnectorSession.SESSION, ImmutableList.of(detailColumn));
+        encoder.appendColumnValue(fromFieldBlocks(1, new Block[] {nullBlock(VARCHAR), nativeValueBlock(BIGINT, 5L)}), 0);
+        Descriptor detail = descriptor.findNestedTypeByName("Detail");
+        assertThat(encoder.toByteArray()).isEqualTo(DynamicMessage.newBuilder(descriptor)
+                .setField(descriptor.findFieldByName("detail"), DynamicMessage.newBuilder(detail)
+                        .setField(detail.findFieldByName("number"), 5L)
+                        .build())
+                .build()
+                .toByteArray());
+
+        assertThatThrownBy(() -> encoder.appendColumnValue(fromFieldBlocks(1, new Block[] {nativeValueBlock(VARCHAR, utf8Slice("a")), nativeValueBlock(BIGINT, 5L)}), 0))
+                .isInstanceOfSatisfying(TrinoException.class, e -> assertThat(e.getErrorCode()).isEqualTo(CONSTRAINT_VIOLATION.toErrorCode()))
+                .hasMessage("Protobuf fields 'schema.Detail.text' and 'schema.Detail.number' cannot both have a value, as they are members of the same oneof");
+    }
+
+    @Test
+    public void testUnsupportedColumnType()
+    {
+        // a oneof and a field of the type Any are read as JSON columns, which the encoder does not write
+        assertThatThrownBy(() -> createRowEncoder("test_any.proto", ImmutableList.of(createEncoderColumnHandle("anyMessage", JSON, "anyMessage"))))
+                .isInstanceOfSatisfying(TrinoException.class, e -> assertThat(e.getErrorCode()).isEqualTo(NOT_SUPPORTED.toErrorCode()))
+                .hasMessage("Unsupported column type 'json' for column 'anyMessage'");
     }
 
     private static void assertNullRejected(Descriptor descriptor, EncoderColumnHandle column, Block block, String message)

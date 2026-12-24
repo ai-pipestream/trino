@@ -422,6 +422,8 @@ table columns are taken from, the latest schema registered for the subject when
 the query starts, and written in the Confluent wire format. Records of
 a table without a key subject are written with a `null` key. `NULL` column
 values are handled as described for the [Protobuf encoder](kafka-protobuf-encoding).
+Inserts into a table with a `JSON` column, which holds a `oneof` or a field of
+the type `Any`, are not supported.
 :::
 
 :::{list-table} Confluent table description supplier properties
@@ -1099,6 +1101,9 @@ and `map` fields and proto3 fields without the `optional` keyword, have no
 representation for `NULL`, and writing `NULL` to them fails, as does writing
 `NULL` to a proto2 `required` field. The same applies to `NULL` fields of
 a `ROW` value and to `NULL` elements of an `ARRAY` or `MAP` value.
+
+A message can hold a value for only one member of a `oneof`. Writing a row with
+values for more than one of them fails.
 
 The following table lists supported Trino data types, which can be used in `type`
 for the equivalent Protobuf field type.
