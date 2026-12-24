@@ -51,6 +51,16 @@ public class ConfluentProtobufSchemaProvider
         schemaVersionFetcher = (SchemaVersionFetcher) fetcher;
     }
 
+    /**
+     * Whether the client has to parse a schema again for another subject that uses the same text.
+     */
+    @Override
+    public boolean isSubjectDependent(Schema schema)
+    {
+        // references are resolved in the context of the subject
+        return schema.getReferences() != null && !schema.getReferences().isEmpty();
+    }
+
     @Override
     public ParsedSchema parseSchemaOrElseThrow(Schema schema, boolean isNew, boolean normalize)
     {
@@ -59,6 +69,7 @@ public class ConfluentProtobufSchemaProvider
         return new ConfluentProtobufSchema(
                 schema.getSchema(),
                 Optional.ofNullable(schema.getReferences()).orElse(ImmutableList.of()),
+                schema.getSubject(),
                 schema.getVersion(),
                 schema.getMetadata(),
                 schema.getRuleSet(),

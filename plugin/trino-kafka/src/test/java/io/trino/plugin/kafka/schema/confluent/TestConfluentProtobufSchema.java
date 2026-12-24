@@ -384,16 +384,33 @@ public class TestConfluentProtobufSchema
     }
 
     @Test
+    public void testReferenceInContext()
+            throws Exception
+    {
+        MockSchemaRegistryClient client = createClient();
+        client.register(":.staging:address-value", schema(client, ADDRESS_PROTO));
+        List<SchemaReference> references = ImmutableList.of(new SchemaReference("address.proto", "address-value", 1));
+
+        // a subject is relative to the context of the subject that references it
+        ConfluentProtobufSchema order = (ConfluentProtobufSchema) client.parseSchemaOrElseThrow(new Schema(":.staging:order-value", 1, 2, ConfluentProtobufSchema.TYPE, references, ORDER_PROTO));
+        assertThat(order.getMessageDescriptor().findFieldByName("shipping_address").getMessageType().getFullName()).isEqualTo("base.Address");
+        assertThat(((ConfluentProtobufSchema) order.copy()).getMessageDescriptor().getName()).isEqualTo("Order");
+
+        ConfluentProtobufSchema otherContext = (ConfluentProtobufSchema) client.parseSchemaOrElseThrow(new Schema("order-value", 1, 2, ConfluentProtobufSchema.TYPE, references, ORDER_PROTO));
+        assertTrinoException(otherContext::getFileDescriptor, KAFKA_SCHEMA_ERROR, "Failed to resolve protobuf schema references [{name='address.proto', subject='address-value', version=1}]: Subject Not Found; error code: 40401");
+    }
+
+    @Test
     public void testDanglingReference()
             throws Exception
     {
         MockSchemaRegistryClient client = createClient();
         ConfluentProtobufSchema unknownSubject = schema(client, ORDER_PROTO, new SchemaReference("address.proto", "address-value", 1));
-        assertTrinoException(unknownSubject::getFileDescriptor, KAFKA_SCHEMA_ERROR, "Protobuf schema reference 'address.proto' points to address-value:1, which does not exist in the schema registry");
+        assertTrinoException(unknownSubject::getFileDescriptor, KAFKA_SCHEMA_ERROR, "Failed to resolve protobuf schema references [{name='address.proto', subject='address-value', version=1}]: Subject Not Found; error code: 40401");
 
         client.register("address-value", schema(client, ADDRESS_PROTO));
         ConfluentProtobufSchema unknownVersion = schema(client, ORDER_PROTO, new SchemaReference("address.proto", "address-value", 7));
-        assertTrinoException(unknownVersion::getFileDescriptor, KAFKA_SCHEMA_ERROR, "Protobuf schema reference 'address.proto' points to address-value:7, which does not exist in the schema registry");
+        assertTrinoException(unknownVersion::getFileDescriptor, KAFKA_SCHEMA_ERROR, "Failed to resolve protobuf schema references [{name='address.proto', subject='address-value', version=7}]: Subject Not Found; error code: 40401");
     }
 
     @Test
@@ -418,48 +435,53 @@ public class TestConfluentProtobufSchema
         client.register("b-value", schema(client, "syntax = \"proto3\"; import \"a.proto\"; message B { A a = 1; }", new SchemaReference("a.proto", "a-value", 1)));
 
         ConfluentProtobufSchema root = schema(client, "syntax = \"proto3\"; import \"a.proto\"; message Root { A a = 1; }", new SchemaReference("a.proto", "a-value", 1));
-        assertTrinoException(root::getFileDescriptor, KAFKA_SCHEMA_ERROR, "Protobuf schema references form a cycle: a-value:1 -> b-value:1 -> a-value:1");
+        assertTrinoException(root::getFileDescriptor, INVALID_PROTO_FILE, "Import cycle in protobuf schema: schema.proto -> a.proto -> b.proto -> a.proto");
     }
 
     @Test
-    public void testSelfReference()
-            throws Exception
-    {
-        MockSchemaRegistryClient client = createClient();
-        client.register("a-value", schema(client, "syntax = \"proto3\"; message A { A a = 1; }", new SchemaReference("a.proto", "a-value", 1)));
-        ConfluentProtobufSchema root = schema(client, "syntax = \"proto3\"; import \"a.proto\"; message Root { A a = 1; }", new SchemaReference("a.proto", "a-value", 1));
-        assertTrinoException(root::getFileDescriptor, KAFKA_SCHEMA_ERROR, "Protobuf schema references form a cycle: a-value:1 -> a-value:1");
-    }
-
-    @Test
-    public void testConflictingReferenceNames()
+    public void testReferenceInSeveralVersions()
             throws Exception
     {
         MockSchemaRegistryClient client = createClient();
         client.register("address-value", schema(client, ADDRESS_PROTO));
-        client.register("other-address-value", schema(client,
+        client.register("address-value", schema(client,
                 """
                 syntax = "proto3";
-                package other;
+                package base;
                 message Address {
-                    string street = 1;
+                    string city = 1;
+                    string country = 2;
                 }
                 """));
         client.register("order-value", schema(client, ORDER_PROTO, new SchemaReference("address.proto", "address-value", 1)));
+        String shipmentProto =
+                """
+                syntax = "proto3";
+                import "address.proto";
+                import "order.proto";
+                message Shipment {
+                    base.Address origin = 1;
+                    Order order = 2;
+                }
+                """;
 
-        ConfluentProtobufSchema direct = schema(
+        // a file has one version in a compiled schema: the one that is referenced first
+        ConfluentProtobufSchema newVersionFirst = schema(
                 client,
-                "syntax = \"proto3\"; import \"address.proto\"; message Root { base.Address a = 1; }",
-                new SchemaReference("address.proto", "address-value", 1),
-                new SchemaReference("address.proto", "other-address-value", 1));
-        assertTrinoException(direct::getFileDescriptor, KAFKA_SCHEMA_ERROR, "Protobuf schema reference 'address.proto' points to both address-value:1 and other-address-value:1");
-
-        ConfluentProtobufSchema transitive = schema(
-                client,
-                "syntax = \"proto3\"; import \"order.proto\"; message Root { Order order = 1; }",
-                new SchemaReference("address.proto", "other-address-value", 1),
+                shipmentProto,
+                new SchemaReference("address.proto", "address-value", 2),
                 new SchemaReference("order.proto", "order-value", 1));
-        assertTrinoException(transitive::getFileDescriptor, KAFKA_SCHEMA_ERROR, "Protobuf schema reference 'address.proto' points to both other-address-value:1 and address-value:1");
+        Descriptor shipment = newVersionFirst.getMessageDescriptor();
+        Descriptor address = shipment.findFieldByName("origin").getMessageType();
+        assertThat(address.getFields()).extracting(FieldDescriptor::getName).containsExactly("city", "country");
+        assertThat(shipment.findFieldByName("order").getMessageType().findFieldByName("shipping_address").getMessageType()).isSameAs(address);
+
+        ConfluentProtobufSchema oldVersionFirst = schema(
+                client,
+                shipmentProto,
+                new SchemaReference("order.proto", "order-value", 1),
+                new SchemaReference("address.proto", "address-value", 2));
+        assertThat(oldVersionFirst.getMessageDescriptor().findFieldByName("origin").getMessageType().getFields()).extracting(FieldDescriptor::getName).containsExactly("city");
     }
 
     @Test
@@ -469,7 +491,9 @@ public class TestConfluentProtobufSchema
         MockSchemaRegistryClient client = createClient();
         client.register("address-value", new AvroSchema(SchemaBuilder.record("Address").fields().name("city").type().stringType().noDefault().endRecord()));
         ConfluentProtobufSchema order = schema(client, ORDER_PROTO, new SchemaReference("address.proto", "address-value", 1));
-        assertTrinoException(order::getFileDescriptor, KAFKA_SCHEMA_ERROR, "Protobuf schema reference 'address.proto' points to address-value:1, which is a AVRO schema");
+        assertThatThrownBy(order::getFileDescriptor)
+                .isInstanceOf(TrinoException.class)
+                .hasMessageStartingWith("Failed to parse protobuf schema 'address.proto'");
     }
 
     @Test
@@ -478,8 +502,8 @@ public class TestConfluentProtobufSchema
         MockSchemaRegistryClient client = createClient();
         ConfluentProtobufSchema order = schema(client, ORDER_PROTO, new SchemaReference("address.proto", null, 1));
         assertThatThrownBy(order::getFileDescriptor)
-                .isInstanceOf(TrinoException.class)
-                .hasMessageStartingWith("Protobuf schema has an incomplete reference");
+                .isInstanceOfSatisfying(TrinoException.class, e -> assertThat(e.getErrorCode()).isEqualTo(KAFKA_SCHEMA_ERROR.toErrorCode()))
+                .hasMessageStartingWith("Failed to resolve protobuf schema references [{name='address.proto', subject='null', version=1}]: Invalid reference: ");
     }
 
     @Test
@@ -524,12 +548,12 @@ public class TestConfluentProtobufSchema
     public void testEquality()
     {
         List<SchemaReference> references = ImmutableList.of(new SchemaReference("address.proto", "address-value", 1));
-        ConfluentProtobufSchema schema = new ConfluentProtobufSchema(ORDER_PROTO, references, 1, null, null, null);
-        assertThat(schema).isEqualTo(new ConfluentProtobufSchema(ORDER_PROTO, references, null, null, null, null));
-        assertThat(schema).hasSameHashCodeAs(new ConfluentProtobufSchema(ORDER_PROTO, references, 2, null, null, null));
-        assertThat(schema).isNotEqualTo(new ConfluentProtobufSchema(ORDER_PROTO, ImmutableList.of(), 1, null, null, null));
-        assertThat(schema).isNotEqualTo(new ConfluentProtobufSchema(ADDRESS_PROTO, references, 1, null, null, null));
-        assertThat(schema).isNotEqualTo(new ConfluentProtobufSchema(ORDER_PROTO, references, 1, new Metadata(Map.of(), Map.of("owner", "trino"), null), null, null));
+        ConfluentProtobufSchema schema = new ConfluentProtobufSchema(ORDER_PROTO, references, null, 1, null, null, null);
+        assertThat(schema).isEqualTo(new ConfluentProtobufSchema(ORDER_PROTO, references, null, null, null, null, null));
+        assertThat(schema).hasSameHashCodeAs(new ConfluentProtobufSchema(ORDER_PROTO, references, null, 2, null, null, null));
+        assertThat(schema).isNotEqualTo(new ConfluentProtobufSchema(ORDER_PROTO, ImmutableList.of(), null, 1, null, null, null));
+        assertThat(schema).isNotEqualTo(new ConfluentProtobufSchema(ADDRESS_PROTO, references, null, 1, null, null, null));
+        assertThat(schema).isNotEqualTo(new ConfluentProtobufSchema(ORDER_PROTO, references, null, 1, new Metadata(Map.of(), Map.of("owner", "trino"), null), null, null));
     }
 
     @Test
@@ -537,7 +561,7 @@ public class TestConfluentProtobufSchema
     {
         Metadata metadata = new Metadata(Map.of(), Map.of("owner", "trino"), null);
         RuleSet ruleSet = new RuleSet(ImmutableList.of(), ImmutableList.of());
-        ConfluentProtobufSchema schema = new ConfluentProtobufSchema(ADDRESS_PROTO, ImmutableList.of(), 1, null, null, null);
+        ConfluentProtobufSchema schema = new ConfluentProtobufSchema(ADDRESS_PROTO, ImmutableList.of(), null, 1, null, null, null);
 
         assertThat(schema.copy()).isEqualTo(schema);
         assertThat(schema.copy(5).version()).isEqualTo(5);

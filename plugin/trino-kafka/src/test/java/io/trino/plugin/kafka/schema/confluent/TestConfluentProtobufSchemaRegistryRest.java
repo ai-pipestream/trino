@@ -124,6 +124,16 @@ public class TestConfluentProtobufSchemaRegistryRest
             case "/subjects/address-value/versions/1" -> respond(exchange, 200, Map.of("subject", "address-value", "version", 1, "id", ADDRESS_ID, "schemaType", "PROTOBUF", "schema", ADDRESS_PROTO));
             case "/subjects/orders-value/versions/latest" -> respond(exchange, 200, Map.of("subject", "orders-value", "version", 3, "id", ORDER_ID, "schemaType", "PROTOBUF", "schema", ORDER_PROTO, "references", List.of(addressReference)));
             case "/schemas/ids/3" -> respond(exchange, 200, Map.of("schemaType", "PROTOBUF", "schema", "syntax = \"proto3\"; import \"missing.proto\"; message schema {}", "references", List.of(Map.of("name", "missing.proto", "subject", "missing-value", "version", 1))));
+            case "/schemas/ids/4" -> respond(exchange, 200, Map.of("schemaType", "PROTOBUF", "schema", ORDER_PROTO, "references", List.of(Map.of("name", "address.proto", "subject", "deleted-value", "version", 1))));
+            case "/subjects/deleted-value/versions/1" -> {
+                // a registry returns a deleted version only on request
+                if ("deleted=true".equals(exchange.getRequestURI().getQuery())) {
+                    respond(exchange, 200, Map.of("subject", "deleted-value", "version", 1, "id", ADDRESS_ID, "schemaType", "PROTOBUF", "schema", ADDRESS_PROTO));
+                }
+                else {
+                    respond(exchange, 404, Map.of("error_code", 40402, "message", "Version 1 not found."));
+                }
+            }
             default -> respond(exchange, 404, Map.of("error_code", 40403, "message", "Schema not found"));
         }
     }
@@ -190,10 +200,19 @@ public class TestConfluentProtobufSchemaRegistryRest
     }
 
     @Test
+    public void testDeletedReferenceOverRest()
+    {
+        ConfluentSchemaRegistryDynamicMessageProvider provider = new ConfluentSchemaRegistryDynamicMessageProvider(createClient("http://" + USER_INFO + "@" + baseUrl, ImmutableMap.of("basic.auth.credentials.source", "URL")));
+        DynamicMessage decoded = provider.parseDynamicMessage(frame(4, ImmutableList.of(0), orderBytes()));
+        DynamicMessage address = (DynamicMessage) decoded.getField(decoded.getDescriptorForType().findFieldByName("address"));
+        assertThat(address.getField(address.getDescriptorForType().findFieldByName("city"))).isEqualTo("Boston");
+    }
+
+    @Test
     public void testDanglingReferenceOverRest()
     {
         ConfluentSchemaRegistryDynamicMessageProvider provider = new ConfluentSchemaRegistryDynamicMessageProvider(createClient("http://" + USER_INFO + "@" + baseUrl, ImmutableMap.of("basic.auth.credentials.source", "URL")));
-        assertTrinoException(() -> provider.parseDynamicMessage(frame(3, ImmutableList.of(0), new byte[0])), KAFKA_SCHEMA_ERROR, "Protobuf schema reference 'missing.proto' points to missing-value:1, which does not exist in the schema registry");
+        assertTrinoException(() -> provider.parseDynamicMessage(frame(3, ImmutableList.of(0), new byte[0])), KAFKA_SCHEMA_ERROR, "Failed to resolve protobuf schema references [{name='missing.proto', subject='missing-value', version=1}]: Schema not found; error code: 40403");
     }
 
     @Test

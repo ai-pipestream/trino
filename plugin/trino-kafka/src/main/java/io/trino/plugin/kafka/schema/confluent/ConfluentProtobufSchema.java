@@ -17,20 +17,17 @@ import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.FileDescriptor;
+import io.confluent.kafka.schemaregistry.AbstractSchemaProvider;
 import io.confluent.kafka.schemaregistry.ParsedSchema;
 import io.confluent.kafka.schemaregistry.client.SchemaVersionFetcher;
 import io.confluent.kafka.schemaregistry.client.rest.entities.Metadata;
 import io.confluent.kafka.schemaregistry.client.rest.entities.RuleSet;
-import io.confluent.kafka.schemaregistry.client.rest.entities.Schema;
 import io.confluent.kafka.schemaregistry.client.rest.entities.SchemaEntity;
 import io.confluent.kafka.schemaregistry.client.rest.entities.SchemaReference;
 import io.confluent.kafka.schemaregistry.client.rest.exceptions.RestClientException;
 import io.trino.decoder.protobuf.ProtoFileDescriptorBuilder;
 import io.trino.spi.TrinoException;
 
-import java.util.ArrayDeque;
-import java.util.Deque;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -39,6 +36,7 @@ import java.util.Set;
 import java.util.stream.Stream;
 
 import static com.google.common.base.Preconditions.checkState;
+import static com.google.common.collect.ImmutableList.toImmutableList;
 import static io.trino.plugin.kafka.KafkaErrorCode.KAFKA_SCHEMA_ERROR;
 import static io.trino.plugin.kafka.KafkaErrorCode.KAFKA_SCHEMA_REGISTRY_ERROR;
 import static java.lang.String.format;
@@ -94,7 +92,8 @@ public final class ConfluentProtobufSchema
 
     private final String schema;
     private final List<SchemaReference> references;
-    // version, metadata and rule set are optional in the registry's schema entity
+    // subject, version, metadata and rule set are optional in the registry's schema entity
+    private final String subject;
     private final Integer version;
     private final Metadata metadata;
     private final RuleSet ruleSet;
@@ -105,12 +104,13 @@ public final class ConfluentProtobufSchema
 
     public ConfluentProtobufSchema(String schema, List<SchemaReference> references, SchemaVersionFetcher schemaVersionFetcher)
     {
-        this(schema, references, null, null, null, schemaVersionFetcher);
+        this(schema, references, null, null, null, null, schemaVersionFetcher);
     }
 
     public ConfluentProtobufSchema(
             String schema,
             List<SchemaReference> references,
+            String subject,
             Integer version,
             Metadata metadata,
             RuleSet ruleSet,
@@ -118,6 +118,7 @@ public final class ConfluentProtobufSchema
     {
         this.schema = requireNonNull(schema, "schema is null");
         this.references = ImmutableList.copyOf(requireNonNull(references, "references is null"));
+        this.subject = subject;
         this.version = version;
         this.metadata = metadata;
         this.ruleSet = ruleSet;
@@ -127,7 +128,7 @@ public final class ConfluentProtobufSchema
     /**
      * The compiled schema: its own file, linked against the files of its references.
      *
-     * @throws TrinoException if a reference cannot be fetched or does not exist, the references form a cycle, or the schema does not compile
+     * @throws TrinoException if a reference cannot be fetched or does not exist, or the schema does not compile
      */
     public synchronized FileDescriptor getFileDescriptor()
     {
@@ -200,67 +201,38 @@ public final class ConfluentProtobufSchema
         return Stream.concat(Stream.of(message), message.getNestedTypes().stream().flatMap(ConfluentProtobufSchema::withNestedMessages));
     }
 
+    /**
+     * The source of every file the schema references, directly or through another reference, by the name it is
+     * imported under. References are resolved by the registry client, the same way the registry does when it accepts
+     * a schema: in the context of the schema's subject, including versions that were deleted since, as the records
+     * written with them remain, and with the first version found of a file that is referenced in several versions.
+     */
     private Map<String, String> resolveReferences()
     {
-        Map<String, String> sources = new HashMap<>();
-        Map<String, String> origins = new HashMap<>();
-        collectReferences(references, sources, origins, new ArrayDeque<>());
-        return sources;
-    }
-
-    private void collectReferences(List<SchemaReference> references, Map<String, String> sources, Map<String, String> origins, Deque<String> resolving)
-    {
-        for (SchemaReference reference : references) {
-            if (reference.getName() == null || reference.getSubject() == null || reference.getVersion() == null) {
-                throw new TrinoException(KAFKA_SCHEMA_ERROR, format("Protobuf schema has an incomplete reference: %s", reference));
-            }
-            String name = reference.getName();
-            String origin = reference.getSubject() + ":" + reference.getVersion();
-            String existingOrigin = origins.get(name);
-            if (existingOrigin != null) {
-                if (!existingOrigin.equals(origin)) {
-                    throw new TrinoException(KAFKA_SCHEMA_ERROR, format("Protobuf schema reference '%s' points to both %s and %s", name, existingOrigin, origin));
-                }
-                continue;
-            }
-            if (resolving.contains(origin)) {
-                throw new TrinoException(KAFKA_SCHEMA_ERROR, format("Protobuf schema references form a cycle: %s -> %s", String.join(" -> ", resolving.reversed()), origin));
-            }
-            Schema referencedSchema = fetchReference(reference);
-            String schemaType = Optional.ofNullable(referencedSchema.getSchemaType()).orElse("AVRO");
-            if (!TYPE.equals(schemaType)) {
-                throw new TrinoException(KAFKA_SCHEMA_ERROR, format("Protobuf schema reference '%s' points to %s, which is a %s schema", name, origin, schemaType));
-            }
-            resolving.push(origin);
-            try {
-                collectReferences(Optional.ofNullable(referencedSchema.getReferences()).orElse(ImmutableList.of()), sources, origins, resolving);
-            }
-            finally {
-                resolving.pop();
-            }
-            sources.put(name, referencedSchema.getSchema());
-            origins.put(name, origin);
+        if (references.isEmpty()) {
+            return ImmutableMap.of();
         }
-    }
-
-    private Schema fetchReference(SchemaReference reference)
-    {
         checkState(schemaVersionFetcher != null, "schemaVersionFetcher is null");
-        String origin = reference.getSubject() + ":" + reference.getVersion();
-        Schema referencedSchema;
+        // a reference to the latest version is updated to that version, so pass copies
+        List<SchemaReference> copies = references.stream()
+                .map(reference -> new SchemaReference(reference.getName(), reference.getSubject(), reference.getVersion()))
+                .collect(toImmutableList());
         try {
-            referencedSchema = schemaVersionFetcher.getByVersion(reference.getSubject(), reference.getVersion(), false);
+            return AbstractSchemaProvider.resolveReferences(schemaVersionFetcher, subject, copies, false, false);
+        }
+        catch (IllegalArgumentException e) {
+            // a reference is incomplete, or its schema does not exist
+            throw new TrinoException(KAFKA_SCHEMA_ERROR, format("Failed to resolve protobuf schema references %s: %s", references, e.getMessage()), e);
         }
         catch (RuntimeException e) {
-            if (e.getCause() instanceof RestClientException restClientException && restClientException.getStatus() == HTTP_NOT_FOUND) {
-                throw new TrinoException(KAFKA_SCHEMA_ERROR, format("Protobuf schema reference '%s' points to %s, which does not exist in the schema registry", reference.getName(), origin), e);
-            }
-            throw new TrinoException(KAFKA_SCHEMA_REGISTRY_ERROR, format("Failed to fetch protobuf schema reference '%s' (%s) from the schema registry: %s", reference.getName(), origin, e.getMessage()), e);
+            // the client wraps the exceptions of the registry
+            Throwable cause = e.getCause() == null ? e : e.getCause();
+            boolean notFound = cause instanceof RestClientException restClientException && restClientException.getStatus() == HTTP_NOT_FOUND;
+            throw new TrinoException(
+                    notFound ? KAFKA_SCHEMA_ERROR : KAFKA_SCHEMA_REGISTRY_ERROR,
+                    format("Failed to resolve protobuf schema references %s: %s", references, cause.getMessage()),
+                    e);
         }
-        if (referencedSchema == null || referencedSchema.getSchema() == null) {
-            throw new TrinoException(KAFKA_SCHEMA_ERROR, format("Protobuf schema reference '%s' points to %s, which does not exist in the schema registry", reference.getName(), origin));
-        }
-        return referencedSchema;
     }
 
     @Override
@@ -312,19 +284,19 @@ public final class ConfluentProtobufSchema
     @Override
     public ParsedSchema copy()
     {
-        return new ConfluentProtobufSchema(schema, references, version, metadata, ruleSet, schemaVersionFetcher);
+        return new ConfluentProtobufSchema(schema, references, subject, version, metadata, ruleSet, schemaVersionFetcher);
     }
 
     @Override
     public ParsedSchema copy(Integer version)
     {
-        return new ConfluentProtobufSchema(schema, references, version, metadata, ruleSet, schemaVersionFetcher);
+        return new ConfluentProtobufSchema(schema, references, subject, version, metadata, ruleSet, schemaVersionFetcher);
     }
 
     @Override
     public ParsedSchema copy(Metadata metadata, RuleSet ruleSet)
     {
-        return new ConfluentProtobufSchema(schema, references, version, metadata, ruleSet, schemaVersionFetcher);
+        return new ConfluentProtobufSchema(schema, references, subject, version, metadata, ruleSet, schemaVersionFetcher);
     }
 
     @Override
