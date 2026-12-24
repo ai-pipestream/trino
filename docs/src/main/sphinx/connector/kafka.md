@@ -403,7 +403,11 @@ table description supplier are:
   except `google/type/localized_text.proto`, which Confluent serializers
   register as a reference like any other import) and the Confluent types
   (`confluent/meta.proto`, `confluent/type/decimal.proto` and
-  `confluent/type/variant.proto`) need no reference. No additional JAR files are required.
+  `confluent/type/variant.proto`) need no reference. Any other import without a
+  reference is ignored, unless the schema uses one of its types. No additional
+  JAR files are required.
+- Protobuf groups, a deprecated feature of proto2, are not supported. A message
+  that contains a group is read without it.
 
 Set `kafka.table-description-supplier` to `CONFLUENT` to use the
 schema registry. You must also configure the additional properties in the following table:

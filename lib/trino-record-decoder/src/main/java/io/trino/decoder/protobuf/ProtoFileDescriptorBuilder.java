@@ -13,7 +13,9 @@
  */
 package io.trino.decoder.protobuf;
 
+import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
+import com.google.common.collect.ImmutableSet;
 import com.google.protobuf.AnyProto;
 import com.google.protobuf.ApiProto;
 import com.google.protobuf.DescriptorProtos;
@@ -56,7 +58,6 @@ import com.squareup.wire.Syntax;
 import com.squareup.wire.schema.Field;
 import com.squareup.wire.schema.Location;
 import com.squareup.wire.schema.ProtoType;
-import com.squareup.wire.schema.Reserved;
 import com.squareup.wire.schema.internal.parser.EnumConstantElement;
 import com.squareup.wire.schema.internal.parser.EnumElement;
 import com.squareup.wire.schema.internal.parser.FieldElement;
@@ -73,10 +74,12 @@ import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.stream.Stream;
 
 import static com.google.common.collect.ImmutableMap.toImmutableMap;
@@ -101,7 +104,8 @@ import static java.util.function.Function.identity;
  * Options other than those that affect validation or encoding ({@code allow_alias},
  * {@code map_entry}, {@code packed}, {@code deprecated}, {@code json_name}, {@code default})
  * are not carried into the descriptors, and {@code extend} declarations, extension ranges,
- * groups and services are skipped. None of them affect how a message decodes.
+ * reserved numbers and names, groups and services are skipped. None of them affect how the other
+ * fields of a message decode, and schema registries accept files that {@code protoc} rejects for them.
  */
 public final class ProtoFileDescriptorBuilder
 {
@@ -167,6 +171,7 @@ public final class ProtoFileDescriptorBuilder
     private final ImportResolver importResolver;
     private final Map<String, FileDescriptor> builtFiles = new HashMap<>();
     private final Deque<String> filesBeingBuilt = new ArrayDeque<>();
+    private final Set<String> unresolvedImports = new LinkedHashSet<>();
 
     private ProtoFileDescriptorBuilder(ImportResolver importResolver)
     {
@@ -195,56 +200,54 @@ public final class ProtoFileDescriptorBuilder
         }
         filesBeingBuilt.push(fileName);
         try {
-            ProtoFileElement file = parse(fileName, protoSource);
-            FileDescriptorProto.Builder proto = FileDescriptorProto.newBuilder();
-            if (!fileName.isEmpty()) {
-                proto.setName(fileName);
-            }
-            if (file.getSyntax() != null) {
-                proto.setSyntax(file.getSyntax().toString());
-            }
-            if (file.getPackageName() != null) {
-                proto.setPackage(file.getPackageName());
-            }
-
-            List<FileDescriptor> dependencies = new ArrayList<>();
-            for (String importPath : file.getImports()) {
-                proto.addDependency(importPath);
-                dependencies.add(resolveImport(importPath, fileName));
-            }
-            for (String importPath : file.getPublicImports()) {
-                proto.addPublicDependency(proto.getDependencyCount());
-                proto.addDependency(importPath);
-                dependencies.add(resolveImport(importPath, fileName));
-            }
-            for (String importPath : file.getWeakImports()) {
-                proto.addWeakDependency(proto.getDependencyCount());
-                proto.addDependency(importPath);
-                dependencies.add(resolveImport(importPath, fileName));
-            }
-
-            boolean proto3 = file.getSyntax() == Syntax.PROTO_3;
-            for (TypeElement type : file.getTypes()) {
-                if (type instanceof MessageElement message) {
-                    proto.addMessageType(toDescriptorProto(message, proto3, fileName));
-                }
-                else if (type instanceof EnumElement enumElement) {
-                    proto.addEnumType(toEnumDescriptorProto(enumElement, fileName));
-                }
-            }
-
+            FileDescriptorProto.Builder proto = toFileDescriptorProto(fileName, protoSource);
+            List<FileDescriptor> dependencies = linkImports(proto);
             try {
                 FileDescriptor descriptor = FileDescriptor.buildFrom(proto.build(), dependencies.toArray(new FileDescriptor[0]));
                 builtFiles.put(fileName, descriptor);
                 return descriptor;
             }
             catch (DescriptorValidationException e) {
-                throw new TrinoException(INVALID_PROTO_FILE, format("Invalid protobuf schema '%s': %s", fileName, e.getMessage()), e);
+                String unresolved = unresolvedImports.isEmpty() ? "" : format(" (unresolved imports: %s)", String.join(", ", unresolvedImports));
+                throw new TrinoException(INVALID_PROTO_FILE, format("Invalid protobuf schema '%s': %s%s", fileName, e.getMessage(), unresolved), e);
             }
         }
         finally {
             filesBeingBuilt.pop();
         }
+    }
+
+    private static FileDescriptorProto.Builder toFileDescriptorProto(String fileName, String protoSource)
+    {
+        ProtoFileElement file = parse(fileName, protoSource);
+        FileDescriptorProto.Builder proto = FileDescriptorProto.newBuilder();
+        if (!fileName.isEmpty()) {
+            proto.setName(fileName);
+        }
+        if (file.getSyntax() != null) {
+            proto.setSyntax(file.getSyntax().toString());
+        }
+        if (file.getPackageName() != null) {
+            proto.setPackage(file.getPackageName());
+        }
+
+        proto.addAllDependency(file.getImports());
+        for (String importPath : file.getPublicImports()) {
+            proto.addPublicDependency(proto.getDependencyCount());
+            proto.addDependency(importPath);
+        }
+        proto.addAllDependency(file.getWeakImports());
+
+        boolean proto3 = file.getSyntax() == Syntax.PROTO_3;
+        for (TypeElement type : file.getTypes()) {
+            if (type instanceof MessageElement message) {
+                proto.addMessageType(toDescriptorProto(message, proto3, fileName));
+            }
+            else if (type instanceof EnumElement enumElement) {
+                proto.addEnumType(toEnumDescriptorProto(enumElement));
+            }
+        }
+        return proto;
     }
 
     private static ProtoFileElement parse(String fileName, String protoSource)
@@ -257,26 +260,46 @@ public final class ProtoFileDescriptorBuilder
         }
     }
 
-    private FileDescriptor resolveImport(String importPath, String importedBy)
+    /**
+     * Builds the files a file imports, and drops the imports that cannot be resolved. An import may
+     * only be there for its options, which are not used, and schema registries accept a schema
+     * without it. A file that does use a type of a missing import fails to link.
+     */
+    private List<FileDescriptor> linkImports(FileDescriptorProto.Builder proto)
     {
-        FileDescriptor wellKnownFile = WELL_KNOWN_FILES.get(importPath);
-        if (wellKnownFile != null) {
-            return wellKnownFile;
+        List<String> importPaths = ImmutableList.copyOf(proto.getDependencyList());
+        Set<Integer> publicImports = ImmutableSet.copyOf(proto.getPublicDependencyList());
+        proto.clearDependency().clearPublicDependency();
+
+        List<FileDescriptor> dependencies = new ArrayList<>();
+        for (int i = 0; i < importPaths.size(); i++) {
+            String importPath = importPaths.get(i);
+            Optional<FileDescriptor> dependency = resolveImport(importPath);
+            if (dependency.isEmpty()) {
+                unresolvedImports.add(importPath);
+                continue;
+            }
+            if (publicImports.contains(i)) {
+                proto.addPublicDependency(proto.getDependencyCount());
+            }
+            proto.addDependency(importPath);
+            dependencies.add(dependency.get());
         }
-        FileDescriptor builtFile = builtFiles.get(importPath);
-        if (builtFile != null) {
-            return builtFile;
+        return dependencies;
+    }
+
+    private Optional<FileDescriptor> resolveImport(String importPath)
+    {
+        FileDescriptor file = WELL_KNOWN_FILES.getOrDefault(importPath, builtFiles.get(importPath));
+        if (file != null) {
+            return Optional.of(file);
         }
-        String source = importResolver.getProtoSource(importPath)
-                .orElseThrow(() -> new TrinoException(INVALID_PROTO_FILE, format("Import '%s' of protobuf schema '%s' could not be resolved", importPath, importedBy)));
-        return buildFile(importPath, source);
+        return importResolver.getProtoSource(importPath)
+                .map(source -> buildFile(importPath, source));
     }
 
     private static DescriptorProto toDescriptorProto(MessageElement message, boolean proto3, String fileName)
     {
-        if (!message.getGroups().isEmpty()) {
-            throw new TrinoException(INVALID_PROTO_FILE, format("Groups are not supported: message '%s' in protobuf schema '%s'", message.getName(), fileName));
-        }
         DescriptorProto.Builder builder = DescriptorProto.newBuilder()
                 .setName(message.getName());
         for (OptionElement option : message.getOptions()) {
@@ -293,14 +316,14 @@ public final class ProtoFileDescriptorBuilder
                 }
             }
         }
-        checkReserved(message, fileName);
         List<DescriptorProto> mapEntries = new ArrayList<>();
         for (FieldElement field : message.getFields()) {
             builder.addField(toFieldDescriptorProto(field, proto3, OptionalInt.empty(), mapEntries));
         }
         for (OneOfElement oneOf : message.getOneOfs()) {
-            if (!oneOf.getGroups().isEmpty()) {
-                throw new TrinoException(INVALID_PROTO_FILE, format("Groups are not supported: oneof '%s' in message '%s' in protobuf schema '%s'", oneOf.getName(), message.getName(), fileName));
+            if (oneOf.getFields().isEmpty()) {
+                // all of its members are groups
+                continue;
             }
             int oneofIndex = builder.getOneofDeclCount();
             builder.addOneofDecl(OneofDescriptorProto.newBuilder().setName(oneOf.getName()));
@@ -321,7 +344,7 @@ public final class ProtoFileDescriptorBuilder
                 builder.addNestedType(toDescriptorProto(nestedMessage, proto3, fileName));
             }
             else if (nested instanceof EnumElement nestedEnum) {
-                builder.addEnumType(toEnumDescriptorProto(nestedEnum, fileName));
+                builder.addEnumType(toEnumDescriptorProto(nestedEnum));
             }
         }
         // map entry types go last, so the position of a declared nested message among the
@@ -426,42 +449,8 @@ public final class ProtoFileDescriptorBuilder
         return builder.setTypeName(type.toString());
     }
 
-    /**
-     * protoc rejects a field that uses a number or name the message reserves, so such a schema
-     * is most likely a mistake and could not have been registered by a serializer.
-     */
-    private static void checkReserved(MessageElement message, String fileName)
+    private static EnumDescriptorProto toEnumDescriptorProto(EnumElement enumElement)
     {
-        List<Reserved> reserveds = Reserved.fromElements(message.getReserveds());
-        Stream.concat(message.getFields().stream(), message.getOneOfs().stream().flatMap(oneOf -> oneOf.getFields().stream()))
-                .forEach(field -> {
-                    if (reserveds.stream().anyMatch(reserved -> reserved.matchesTag(field.getTag()))) {
-                        throw new TrinoException(INVALID_PROTO_FILE, format("Field '%s' in message '%s' in protobuf schema '%s' uses reserved number %s", field.getName(), message.getName(), fileName, field.getTag()));
-                    }
-                    if (reserveds.stream().anyMatch(reserved -> reserved.matchesName(field.getName()))) {
-                        throw new TrinoException(INVALID_PROTO_FILE, format("Field '%s' in message '%s' in protobuf schema '%s' uses a reserved name", field.getName(), message.getName(), fileName));
-                    }
-                });
-    }
-
-    private static void checkReserved(EnumElement enumElement, String fileName)
-    {
-        // the parser ends a range up to "max" at the largest field number, also in an enum, where
-        // protoc ends it at the largest int32, so a larger value in such a range is not rejected
-        List<Reserved> reserveds = Reserved.fromElements(enumElement.getReserveds());
-        for (EnumConstantElement constant : enumElement.getConstants()) {
-            if (reserveds.stream().anyMatch(reserved -> reserved.matchesTag(constant.getTag()))) {
-                throw new TrinoException(INVALID_PROTO_FILE, format("Value '%s' in enum '%s' in protobuf schema '%s' uses reserved number %s", constant.getName(), enumElement.getName(), fileName, constant.getTag()));
-            }
-            if (reserveds.stream().anyMatch(reserved -> reserved.matchesName(constant.getName()))) {
-                throw new TrinoException(INVALID_PROTO_FILE, format("Value '%s' in enum '%s' in protobuf schema '%s' uses a reserved name", constant.getName(), enumElement.getName(), fileName));
-            }
-        }
-    }
-
-    private static EnumDescriptorProto toEnumDescriptorProto(EnumElement enumElement, String fileName)
-    {
-        checkReserved(enumElement, fileName);
         EnumDescriptorProto.Builder builder = EnumDescriptorProto.newBuilder()
                 .setName(enumElement.getName());
         for (EnumConstantElement constant : enumElement.getConstants()) {

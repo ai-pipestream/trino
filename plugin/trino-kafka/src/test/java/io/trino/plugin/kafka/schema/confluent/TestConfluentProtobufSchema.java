@@ -233,7 +233,19 @@ public class TestConfluentProtobufSchema
                         tuple("scale", 3, FieldDescriptor.Type.INT32));
         Descriptor meta = payment.findFieldByName("meta").getMessageType();
         assertThat(meta.getFullName()).isEqualTo("confluent.Meta");
+        assertThat(meta.getFields()).extracting(FieldDescriptor::getName, FieldDescriptor::getNumber, FieldDescriptor::getType)
+                .containsExactly(
+                        tuple("doc", 1, FieldDescriptor.Type.STRING),
+                        tuple("params", 2, FieldDescriptor.Type.MESSAGE),
+                        tuple("tags", 3, FieldDescriptor.Type.STRING),
+                        tuple("rules", 4, FieldDescriptor.Type.MESSAGE));
         assertThat(meta.findFieldByName("params").isMapField()).isTrue();
+        assertThat(meta.findFieldByName("rules").getMessageType().getFields()).extracting(FieldDescriptor::getName, FieldDescriptor::getNumber, FieldDescriptor::getType)
+                .containsExactly(
+                        tuple("name", 1, FieldDescriptor.Type.STRING),
+                        tuple("doc", 2, FieldDescriptor.Type.STRING),
+                        tuple("expr", 3, FieldDescriptor.Type.STRING),
+                        tuple("sql", 4, FieldDescriptor.Type.STRING));
         Descriptor variant = payment.findFieldByName("details").getMessageType();
         assertThat(variant.getFullName()).isEqualTo("confluent.type.Variant");
         assertThat(variant.getFields()).extracting(FieldDescriptor::getName, FieldDescriptor::getNumber, FieldDescriptor::getType)
@@ -266,7 +278,7 @@ public class TestConfluentProtobufSchema
                     google.type.LocalizedText title = 1;
                 }
                 """);
-        assertTrinoException(schema::getFileDescriptor, INVALID_PROTO_FILE, "Import 'google/type/localized_text.proto' of protobuf schema 'schema.proto' could not be resolved");
+        assertTrinoException(schema::getFileDescriptor, INVALID_PROTO_FILE, "Invalid protobuf schema 'schema.proto': Event.title: \"google.type.LocalizedText\" is not defined. (unresolved imports: google/type/localized_text.proto)");
     }
 
     @Test
@@ -526,7 +538,7 @@ public class TestConfluentProtobufSchema
     public void testUnresolvableImport()
     {
         ConfluentProtobufSchema order = schema(ORDER_PROTO);
-        assertTrinoException(order::getFileDescriptor, INVALID_PROTO_FILE, "Import 'address.proto' of protobuf schema 'schema.proto' could not be resolved");
+        assertTrinoException(order::getFileDescriptor, INVALID_PROTO_FILE, "Invalid protobuf schema 'schema.proto': Order.shipping_address: \"base.Address\" is not defined. (unresolved imports: address.proto)");
     }
 
     @Test

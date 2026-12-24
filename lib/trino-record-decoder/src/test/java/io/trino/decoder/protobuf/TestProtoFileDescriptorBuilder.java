@@ -21,6 +21,7 @@ import com.google.protobuf.Descriptors.EnumValueDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor.JavaType;
 import com.google.protobuf.Descriptors.FileDescriptor;
+import com.google.protobuf.Descriptors.OneofDescriptor;
 import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.Struct;
 import com.google.protobuf.Timestamp;
@@ -362,15 +363,48 @@ public class TestProtoFileDescriptorBuilder
     @Test
     public void testUnresolvedImport()
     {
-        assertThatThrownBy(() -> build("x.proto",
+        // an import that is only there for its options is not needed
+        FileDescriptor file = build(
+                "order.proto",
                 """
                 syntax = "proto3";
-                import "missing.proto";
-                message X {}
+                import "google/api/field_behavior.proto";
+                import public "missing.proto";
+                import "customer.proto";
+                import public "address.proto";
+                message Order {
+                  int64 id = 1 [(google.api.field_behavior) = REQUIRED];
+                  Customer customer = 2;
+                  Address address = 3;
+                }
+                """,
+                importPath -> Optional.ofNullable(ImmutableMap.of(
+                        "customer.proto", "syntax = \"proto3\"; message Customer { string name = 1; }",
+                        "address.proto", "syntax = \"proto3\"; message Address { string city = 1; }").get(importPath)));
+        assertThat(file.findMessageTypeByName("Order").getFields()).extracting(FieldDescriptor::getName).containsExactly("id", "customer", "address");
+        assertThat(file.getDependencies()).extracting(FileDescriptor::getName).containsExactly("customer.proto", "address.proto");
+        assertThat(file.getPublicDependencies()).extracting(FileDescriptor::getName).containsExactly("address.proto");
+
+        // a type of a missing import is needed, also when it is imported through another file
+        assertThatThrownBy(() -> build("order.proto",
+                """
+                syntax = "proto3";
+                import "google/api/field_behavior.proto";
+                import "address.proto";
+                message Order {
+                  int64 id = 1 [(google.api.field_behavior) = REQUIRED];
+                  Address address = 2;
+                }
                 """))
                 .isInstanceOf(TrinoException.class)
-                .hasMessage("Import 'missing.proto' of protobuf schema 'x.proto' could not be resolved")
+                .hasMessage("Invalid protobuf schema 'order.proto': Order.address: \"Address\" is not defined. (unresolved imports: google/api/field_behavior.proto, address.proto)")
                 .satisfies(e -> assertThat(((TrinoException) e).getErrorCode()).isEqualTo(INVALID_PROTO_FILE.toErrorCode()));
+        assertThatThrownBy(() -> build(
+                "order.proto",
+                "syntax = \"proto3\"; import \"types.proto\"; message Order { Address address = 1; }",
+                importPath -> importPath.equals("types.proto") ? Optional.of("syntax = \"proto3\"; import public \"address.proto\";") : Optional.empty()))
+                .isInstanceOf(TrinoException.class)
+                .hasMessage("Invalid protobuf schema 'order.proto': Order.address: \"Address\" is not defined. (unresolved imports: address.proto)");
     }
 
     @Test
@@ -664,19 +698,38 @@ public class TestProtoFileDescriptorBuilder
     }
 
     @Test
-    public void testGroupsAreRejected()
+    public void testGroupsAreIgnored()
+            throws Exception
     {
-        assertThatThrownBy(() -> build("groups.proto",
+        Descriptor legacy = build("groups.proto",
                 """
                 syntax = "proto2";
                 message Legacy {
-                  optional group Result = 1 {
-                    optional string url = 2;
+                  optional int64 id = 1;
+                  repeated group Result = 2 {
+                    optional string url = 3;
                   }
+                  oneof choice {
+                    string text = 4;
+                    group Block = 5 {
+                      optional string code = 6;
+                    }
+                  }
+                  oneof only_groups {
+                    group First = 7 {
+                      optional string code = 8;
+                    }
+                  }
+                  optional string name = 9;
                 }
-                """))
-                .isInstanceOf(TrinoException.class)
-                .hasMessage("Groups are not supported: message 'Legacy' in protobuf schema 'groups.proto'");
+                """).findMessageTypeByName("Legacy");
+        assertThat(legacy.getFields()).extracting(FieldDescriptor::getName).containsExactly("id", "name", "text");
+        assertThat(legacy.getOneofs()).extracting(OneofDescriptor::getName).containsExactly("choice");
+
+        // id = 5, Result { url = "a" }, name = "b"
+        DynamicMessage message = DynamicMessage.parseFrom(legacy, new byte[] {0x08, 0x05, 0x13, 0x1A, 0x01, 'a', 0x14, 0x4A, 0x01, 'b'});
+        assertThat(message.getField(legacy.findFieldByName("id"))).isEqualTo(5L);
+        assertThat(message.getField(legacy.findFieldByName("name"))).isEqualTo("b");
     }
 
     @Test
@@ -1005,44 +1058,31 @@ public class TestProtoFileDescriptorBuilder
     }
 
     @Test
-    public void testReservedNumbersAndNamesAreNotReusable()
+    public void testReservedDeclarationsAreNotEnforced()
     {
-        // protoc rejects every one of these
-        Map<String, String> declarations = ImmutableMap.<String, String>builder()
-                .put("message Reserved { reserved 2, 15 to 20; int32 field = 17; }", "Field 'field' in message 'Reserved' in protobuf schema 'reserved.proto' uses reserved number 17")
-                .put("message Reserved { reserved 2; int32 field = 2; }", "Field 'field' in message 'Reserved' in protobuf schema 'reserved.proto' uses reserved number 2")
-                .put("message Reserved { reserved 1000 to max; int32 last = 536870911; }", "Field 'last' in message 'Reserved' in protobuf schema 'reserved.proto' uses reserved number 536870911")
-                .put("message Reserved { reserved \"old_name\"; string old_name = 1; }", "Field 'old_name' in message 'Reserved' in protobuf schema 'reserved.proto' uses a reserved name")
-                .put("message Reserved { reserved 3; oneof choice { int32 number = 3; } }", "Field 'number' in message 'Reserved' in protobuf schema 'reserved.proto' uses reserved number 3")
-                .put("message Outer { message Inner { reserved 4 to 6; int64 id = 5; } }", "Field 'id' in message 'Inner' in protobuf schema 'reserved.proto' uses reserved number 5")
-                .put("enum Status { reserved 5; STATUS_UNSPECIFIED = 0; FIVE = 5; }", "Value 'FIVE' in enum 'Status' in protobuf schema 'reserved.proto' uses reserved number 5")
-                .put("enum Status { reserved \"LEGACY\"; STATUS_UNSPECIFIED = 0; LEGACY = 1; }", "Value 'LEGACY' in enum 'Status' in protobuf schema 'reserved.proto' uses a reserved name")
-                .put("message Outer { enum Status { reserved 1 to 3; STATUS_UNSPECIFIED = 0; TWO = 2; } }", "Value 'TWO' in enum 'Status' in protobuf schema 'reserved.proto' uses reserved number 2")
-                .put("message Reserved { reserved 7; map<string, string> attributes = 7; }", "Field 'attributes' in message 'Reserved' in protobuf schema 'reserved.proto' uses reserved number 7")
-                .put("message Reserved { reserved \"a\", \"b\"; reserved 9; string b = 1; }", "Field 'b' in message 'Reserved' in protobuf schema 'reserved.proto' uses a reserved name")
-                .put("enum Status { reserved -5 to -1; STATUS_UNSPECIFIED = 0; NEGATIVE = -3; }", "Value 'NEGATIVE' in enum 'Status' in protobuf schema 'reserved.proto' uses reserved number -3")
-                .buildOrThrow();
-        declarations.forEach((declaration, message) ->
-                assertThatThrownBy(() -> build("reserved.proto", "syntax = \"proto3\";\n" + declaration))
-                        .as(declaration)
-                        .isInstanceOf(TrinoException.class)
-                        .hasMessage(message)
-                        .satisfies(e -> assertThat(((TrinoException) e).getErrorCode()).isEqualTo(INVALID_PROTO_FILE.toErrorCode())));
-
-        // numbers next to a reserved range, and names that differ in case, are free
+        // protoc rejects such a file, while schema registries accept it
         FileDescriptor file = build("reserved.proto",
                 """
                 syntax = "proto3";
                 message Reserved {
-                  reserved 2, 15 to 20, 1000 to max;
+                  reserved 2, 15 to max;
                   reserved "old_name";
-                  int32 before = 14;
-                  int32 after = 21;
-                  int32 last = 999;
-                  string Old_Name = 1;
+                  string old_name = 1;
+                  int32 number = 2;
+                  oneof choice {
+                    int64 id = 16;
+                  }
+                }
+                enum Status {
+                  reserved 5;
+                  reserved "LEGACY";
+                  STATUS_UNSPECIFIED = 0;
+                  LEGACY = 1;
+                  FIVE = 5;
                 }
                 """);
-        assertThat(file.findMessageTypeByName("Reserved").getFields()).extracting(FieldDescriptor::getNumber).containsExactly(14, 21, 999, 1);
+        assertThat(file.findMessageTypeByName("Reserved").getFields()).extracting(FieldDescriptor::getName).containsExactly("old_name", "number", "id");
+        assertThat(file.findEnumTypeByName("Status").getValues()).extracting(EnumValueDescriptor::getName).containsExactly("STATUS_UNSPECIFIED", "LEGACY", "FIVE");
     }
 
     private static FieldDescriptor mapValue(Descriptor message, String field)
