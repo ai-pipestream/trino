@@ -117,6 +117,11 @@ final class ProtobufFieldMapping
 
     private static Object toReaderScalar(FieldDescriptor reader, FieldDescriptor writer, Object value)
     {
+        if (reader.getJavaType() == JavaType.ENUM && value instanceof EnumValueDescriptor writerValue) {
+            EnumValueDescriptor readerValue = reader.getEnumType().findValueByNumber(writerValue.getNumber());
+            // a value that the reader schema no longer declares keeps the name it was written with
+            return readerValue == null ? writerValue : readerValue;
+        }
         return switch (encoding(reader.getType())) {
             case VARINT, ZIGZAG_VARINT -> fromVarint(reader, toVarint(writer, value));
             case LENGTH_DELIMITED -> {

@@ -395,8 +395,10 @@ table description supplier are:
   is identified by its field number, so a renamed field keeps its column, and
   a field whose type changed to another type with the same encoding, such as
   `int32` to `int64`, is read the way the latest schema reads it. Enum values
-  are identified by their number as well. Columns whose field a record's schema
-  does not define, or defines with an incompatible type, are `NULL`.
+  are identified by their number as well, and a value that the latest schema no
+  longer declares keeps the name it was written with. Columns whose field a
+  record's schema does not define, or defines with an incompatible type, are
+  `NULL`.
 - Protobuf schemas that reference other subjects are resolved through the
   schema registry. Imports of the Google well-known types
   (`google/protobuf/*.proto`), the Google common types (`google/type/*.proto`,

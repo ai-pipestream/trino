@@ -21,6 +21,7 @@ import com.google.protobuf.Any;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Descriptors;
 import com.google.protobuf.Descriptors.Descriptor;
+import com.google.protobuf.Descriptors.EnumDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.Timestamp;
@@ -1108,6 +1109,59 @@ public class TestProtobufDecoder
         assertThat(readerMessage.getField(reader.findFieldByName("counts"))).isEqualTo(ImmutableList.of(1L, -2L));
         assertThat(readerMessage.getField(reader.findFieldByName("size"))).hasToString("LARGE");
         assertThat(readerMessage.getField(reader.findFieldByName("narrow"))).isEqualTo(7);
+    }
+
+    @Test
+    public void testChangedEnumValues()
+    {
+        Descriptor reader = messageDescriptor(
+                """
+                syntax = "proto3";
+                message schema {
+                  enum Kind {
+                    UNKNOWN = 0;
+                    FIRST = 1;
+                    THIRD = 3;
+                  }
+                  repeated Kind kinds = 1;
+                  Kind kind = 2;
+                }
+                """);
+        Descriptor writer = messageDescriptor(
+                """
+                syntax = "proto3";
+                message schema {
+                  enum Kind {
+                    UNKNOWN = 0;
+                    ONE = 1;
+                    SECOND = 2;
+                  }
+                  repeated Kind kinds = 1;
+                  Kind kind = 2;
+                }
+                """);
+        DecoderTestColumnHandle kindsColumn = new DecoderTestColumnHandle(0, "kinds", new ArrayType(VARCHAR), "kinds", null, null, false, false, false);
+        DecoderTestColumnHandle kindColumn = new DecoderTestColumnHandle(1, "kind", VARCHAR, "kind", null, null, false, false, false);
+        ProtobufRowDecoder decoder = new ProtobufRowDecoder(
+                new EvolvedSchemaProvider(writer, Optional.of(reader)),
+                ImmutableSet.of(kindsColumn, kindColumn),
+                TESTING_TYPE_MANAGER,
+                new FileDescriptorProvider());
+
+        EnumDescriptor kind = writer.findEnumTypeByName("Kind");
+        DynamicMessage.Builder message = DynamicMessage.newBuilder(writer)
+                .setField(writer.findFieldByName("kind"), kind.findValueByNumber(2));
+        for (int number = 0; number <= 4; number++) {
+            message.addRepeatedField(writer.findFieldByName("kinds"), kind.findValueByNumberCreatingIfUnknown(number));
+        }
+        Map<DecoderColumnHandle, FieldValueProvider> decodedRow = decoder.decodeRow(message.build().toByteArray()).orElseThrow();
+
+        // a renamed value (1) has its new name, a removed value (2) keeps the name it was written with,
+        // a value the writer did not know (3) has the reader's name, and a number neither of them knows (4) has none
+        Block kinds = (Block) decodedRow.get(kindsColumn).getObject();
+        assertThat(range(0, kinds.getPositionCount()).mapToObj(position -> VARCHAR.getSlice(kinds, position).toStringUtf8()))
+                .containsExactly("UNKNOWN", "FIRST", "SECOND", "THIRD", "UNKNOWN_ENUM_VALUE_Kind_4");
+        checkValue(decodedRow, kindColumn, "SECOND");
     }
 
     @Test
