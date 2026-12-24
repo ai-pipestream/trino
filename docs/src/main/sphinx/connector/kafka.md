@@ -1508,12 +1508,13 @@ Protobuf data created with an older schema. Any change in the Protobuf schema
 The schema evolution behavior is as follows:
 
 - Column added in new schema:
-  Data created with an older schema produces a *default* value when the table is using the new schema.
+  Data created with an older schema produces a *default* value when the table is using the new schema,
+  or `NULL` if the field tracks presence, for example because it is declared `optional`.
 - Column removed in new schema:
   Data created with an older schema no longer outputs the data from the column that was removed.
 - Column is renamed in the new schema:
   This is equivalent to removing the column and adding a new one, and data created with an older schema
-  produces a *default* value when the table is using the new schema.
+  produces a *default* value or `NULL` in the same way when the table is using the new schema.
 - Changing type of column in the new schema:
   If the type coercion is supported by Protobuf, then the conversion happens. An error is thrown for incompatible types.
 
