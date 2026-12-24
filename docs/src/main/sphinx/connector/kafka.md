@@ -1441,7 +1441,8 @@ the JSON object, with numbers written as JSON numbers of type `double`:
 ```
 
 The column is `NULL` when the field is not set. A `Value` field that is set to
-`null_value` is the JSON value `null`.
+`null_value` is the JSON value `null`. JSON has no `NaN` and infinite numbers,
+so reading a value that contains one of them fails.
 
 The Protobuf encoder does not support `JSON` columns, so inserting into a table
 with a column of one of these types fails.

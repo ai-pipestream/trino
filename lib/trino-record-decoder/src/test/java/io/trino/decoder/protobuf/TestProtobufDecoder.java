@@ -57,6 +57,7 @@ import java.util.Map;
 import java.util.Set;
 
 import static com.google.common.io.Resources.getResource;
+import static io.trino.decoder.DecoderErrorCode.DECODER_CONVERSION_NOT_SUPPORTED;
 import static io.trino.decoder.protobuf.ProtobufRowDecoderFactory.DEFAULT_MESSAGE;
 import static io.trino.decoder.util.DecoderTestUtil.TESTING_SESSION;
 import static io.trino.decoder.util.DecoderTestUtil.checkValue;
@@ -73,6 +74,7 @@ import static io.trino.spi.type.VarbinaryType.VARBINARY;
 import static io.trino.spi.type.VarcharType.VARCHAR;
 import static io.trino.spi.type.VarcharType.createVarcharType;
 import static io.trino.testing.DateTimeTestingUtils.sqlTimestampOf;
+import static io.trino.testing.assertions.TrinoExceptionAssert.assertTrinoExceptionThrownBy;
 import static io.trino.type.InternalTypeManager.TESTING_TYPE_MANAGER;
 import static java.lang.Math.PI;
 import static java.lang.Math.floorDiv;
@@ -509,6 +511,43 @@ public class TestProtobufDecoder
         assertThat(unsetDetail.getRawFieldBlock(0).isNull(unsetDetail.getRawIndex())).isTrue();
         assertThat(unsetDetail.getRawFieldBlock(1).isNull(unsetDetail.getRawIndex())).isTrue();
         assertThat(unset.get(detailObjectColumn).isNull()).isTrue();
+    }
+
+    @Test
+    public void testStructWithNumberWithoutJsonRepresentation()
+            throws Exception
+    {
+        Descriptor descriptor = getDescriptor("test_struct.proto");
+        DecoderTestColumnHandle objectColumn = new DecoderTestColumnHandle(0, "object", JsonType.JSON, "object", null, null, false, false, false);
+        DecoderTestColumnHandle valueColumn = new DecoderTestColumnHandle(1, "value", JsonType.JSON, "value", null, null, false, false, false);
+        DecoderTestColumnHandle objectsColumn = new DecoderTestColumnHandle(2, "objects", new ArrayType(JsonType.JSON), "objects", null, null, false, false, false);
+        ProtobufRowDecoder decoder = new ProtobufRowDecoder(
+                new FixedSchemaDynamicMessageProvider(descriptor),
+                ImmutableSet.of(objectColumn, valueColumn, objectsColumn),
+                TESTING_TYPE_MANAGER,
+                new FileDescriptorProvider());
+
+        for (double number : new double[] {Double.NaN, Double.POSITIVE_INFINITY, Double.NEGATIVE_INFINITY}) {
+            Value value = Value.newBuilder().setNumberValue(number).build();
+            Struct struct = Struct.newBuilder().putFields("number", value).build();
+            Map<DecoderColumnHandle, FieldValueProvider> decodedRow = decoder.decodeRow(DynamicMessage.newBuilder(descriptor)
+                            .setField(descriptor.findFieldByName("object"), struct)
+                            .setField(descriptor.findFieldByName("value"), value)
+                            .addRepeatedField(descriptor.findFieldByName("objects"), struct)
+                            .build()
+                            .toByteArray())
+                    .orElseThrow();
+
+            assertTrinoExceptionThrownBy(() -> decodedRow.get(objectColumn).getObject())
+                    .hasErrorCode(DECODER_CONVERSION_NOT_SUPPORTED)
+                    .hasMessage("cannot decode 'google.protobuf.Struct' with a NaN or infinite number as 'json' for column 'object'");
+            assertTrinoExceptionThrownBy(() -> decodedRow.get(valueColumn).getObject())
+                    .hasErrorCode(DECODER_CONVERSION_NOT_SUPPORTED)
+                    .hasMessage("cannot decode 'google.protobuf.Value' with a NaN or infinite number as 'json' for column 'value'");
+            assertTrinoExceptionThrownBy(() -> decodedRow.get(objectsColumn).getObject())
+                    .hasErrorCode(DECODER_CONVERSION_NOT_SUPPORTED)
+                    .hasMessage("cannot decode 'google.protobuf.Struct' with a NaN or infinite number as 'json' for column 'objects'");
+        }
     }
 
     @Test

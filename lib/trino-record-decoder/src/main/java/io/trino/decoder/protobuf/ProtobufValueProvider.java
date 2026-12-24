@@ -186,6 +186,10 @@ public class ProtobufValueProvider
             catch (InvalidProtocolBufferException e) {
                 throw new TrinoException(GENERIC_INTERNAL_ERROR, format("Failed to print JSON from '%s' message type", message.getDescriptorForType().getFullName()), e);
             }
+            catch (IllegalArgumentException e) {
+                // a Value must not hold these numbers, as JSON cannot represent them, but producers are not kept from writing them
+                throw new TrinoException(DECODER_CONVERSION_NOT_SUPPORTED, format("cannot decode '%s' with a NaN or infinite number as '%s' for column '%s'", message.getDescriptorForType().getFullName(), type, columnName), e);
+            }
         }
         throw new TrinoException(DECODER_CONVERSION_NOT_SUPPORTED, format("cannot decode object of '%s' as '%s' for column '%s'", value.getClass(), type, columnName));
     }
