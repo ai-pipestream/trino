@@ -426,7 +426,8 @@ Inserts are not supported, and the only data format supported is AVRO.
   - Default value
 * - `kafka.confluent-schema-registry-url`
   - Comma-separated list of URL addresses for the Confluent schema registry.
-    For example, `http://schema-registry-1.example.org:8081,http://schema-registry-2.example.org:8081`
+    For example, `http://schema-registry-1.example.org:8081,http://schema-registry-2.example.org:8081`.
+    A URL without a port uses the default port of its scheme.
   -
 * - `kafka.confluent-schema-registry-client-cache-size`
   - The maximum number of subjects that can be stored in the local cache. The

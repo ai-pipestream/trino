@@ -53,10 +53,10 @@ import io.trino.plugin.kafka.encoder.protobuf.ProtobufSchemaParser;
 import io.trino.plugin.kafka.schema.ContentSchemaProvider;
 import io.trino.plugin.kafka.schema.ProtobufAnySupportConfig;
 import io.trino.plugin.kafka.schema.TableDescriptionSupplier;
-import io.trino.spi.HostAddress;
 import io.trino.spi.TrinoException;
 import io.trino.spi.type.TypeManager;
 
+import java.net.URI;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -121,7 +121,7 @@ public class ConfluentModule
         requireNonNull(propertiesProviders, "propertiesProviders is null");
 
         List<String> baseUrl = confluentConfig.getConfluentSchemaRegistryUrls().stream()
-                .map(HostAddress::getHostText)
+                .map(URI::toString)
                 .collect(toImmutableList());
 
         Map<String, Object> schemaRegistryClientProperties = new HashMap<>();
