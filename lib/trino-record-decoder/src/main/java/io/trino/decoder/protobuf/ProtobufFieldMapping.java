@@ -19,7 +19,7 @@ import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.EnumValueDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor.JavaType;
-import jakarta.annotation.Nullable;
+import com.google.protobuf.DynamicMessage;
 
 import java.util.List;
 import java.util.Optional;
@@ -29,6 +29,7 @@ import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.protobuf.CodedInputStream.decodeZigZag32;
 import static com.google.protobuf.CodedInputStream.decodeZigZag64;
 import static com.google.protobuf.CodedOutputStream.encodeZigZag64;
+import static java.util.Objects.requireNonNull;
 
 /**
  * Maps the field a column names in the reader schema (the schema the table columns were derived
@@ -37,6 +38,10 @@ import static com.google.protobuf.CodedOutputStream.encodeZigZag64;
  * it is encoded the same way, and its value is read as the reader field's type would read it;
  * a renamed field keeps its column, and a column whose field the writer does not have, or has
  * reused for a different kind of value, is {@code NULL}.
+ * <p>
+ * Field numbers identify fields only within a message type. The fields of a record of another
+ * message type are identified by their names, and their values are read as they were written,
+ * provided the column can hold them.
  */
 final class ProtobufFieldMapping
 {
@@ -46,73 +51,96 @@ final class ProtobufFieldMapping
     private ProtobufFieldMapping() {}
 
     /**
-     * The reader type to map the fields of a record with: the reader descriptor, if the record is
-     * of the same message type. A record of another message type has no field numbers in common
-     * with the columns, so its fields are looked up by name.
+     * The type a message has in the reader schema.
+     *
+     * @param sameType whether the message has the same type in the writer schema, so that the numbers identify its fields
      */
-    static Optional<Descriptor> getReaderType(Optional<Descriptor> readerDescriptor, Descriptor writerType)
+    record ReaderType(Descriptor descriptor, boolean sameType)
     {
-        return readerDescriptor.filter(reader -> reader.getFullName().equals(writerType.getFullName()));
-    }
-
-    /**
-     * The reader field a column path element names, if there is a reader type that declares it.
-     */
-    static Optional<FieldDescriptor> findReaderField(Optional<Descriptor> readerType, String name)
-    {
-        return readerType.map(type -> type.findFieldByName(name));
-    }
-
-    /**
-     * The writer field a column path element selects, or {@code null} if the writer has no
-     * compatible field for it. Without a reader field, which is the case without a reader type
-     * or for a {@code oneof} column, the name identifies the field.
-     */
-    @Nullable
-    static FieldDescriptor findWriterField(Descriptor writerType, Optional<FieldDescriptor> readerField, String name)
-    {
-        if (readerField.isEmpty()) {
-            return writerType.findFieldByName(name);
+        ReaderType
+        {
+            requireNonNull(descriptor, "descriptor is null");
         }
-        FieldDescriptor writerField = writerType.findFieldByNumber(readerField.get().getNumber());
-        if (writerField == null || !isCompatible(readerField.get(), writerField)) {
-            return null;
-        }
-        return writerField;
+    }
+
+    static Optional<ReaderType> getReaderType(Optional<Descriptor> readerDescriptor, Descriptor writerType)
+    {
+        return readerDescriptor.map(reader -> new ReaderType(reader, reader.getFullName().equals(writerType.getFullName())));
     }
 
     /**
-     * The reader type of the values of a message-typed field, for mapping the fields nested in it.
+     * The writer field a column path element selects, or empty if the writer has no compatible
+     * field for it. Without a reader type, the name identifies the field.
      */
-    static Optional<Descriptor> getReaderFieldType(Optional<FieldDescriptor> readerField)
+    static Optional<MappedField> findField(Optional<ReaderType> readerType, Descriptor writerType, String name)
     {
-        return readerField
-                .filter(field -> field.getJavaType() == JavaType.MESSAGE)
-                .map(FieldDescriptor::getMessageType);
+        if (readerType.isEmpty()) {
+            return Optional.ofNullable(writerType.findFieldByName(name))
+                    .map(writerField -> new MappedField(Optional.empty(), writerField, false));
+        }
+        FieldDescriptor readerField = readerType.get().descriptor().findFieldByName(name);
+        if (readerField == null) {
+            return Optional.empty();
+        }
+        boolean sameField = readerType.get().sameType();
+        FieldDescriptor writerField = sameField ? writerType.findFieldByNumber(readerField.getNumber()) : writerType.findFieldByName(name);
+        if (writerField == null || !isCompatible(readerField, writerField, sameField)) {
+            return Optional.empty();
+        }
+        return Optional.of(new MappedField(Optional.of(readerField), writerField, sameField));
+    }
+
+    /**
+     * The writer field a column is read from, and the reader field the column was derived from, if there is a reader type.
+     *
+     * @param sameField whether these are versions of the same field, rather than fields of different message types
+     */
+    record MappedField(Optional<FieldDescriptor> readerField, FieldDescriptor writerField, boolean sameField)
+    {
+        MappedField
+        {
+            requireNonNull(readerField, "readerField is null");
+            requireNonNull(writerField, "writerField is null");
+        }
+
+        /**
+         * The value the column has for a message of the writer schema. A value that is a message is
+         * not converted, as its fields are mapped when it is read, with {@link #getMessageReaderType()}.
+         */
+        Object getValue(DynamicMessage message)
+        {
+            Object value = message.getField(writerField);
+            return sameField ? toReaderValue(readerField.orElseThrow(), writerField, value) : value;
+        }
+
+        /**
+         * The reader type of the field's values, if they are messages.
+         */
+        Optional<ReaderType> getMessageReaderType()
+        {
+            return readerField
+                    .filter(field -> field.getJavaType() == JavaType.MESSAGE)
+                    .map(FieldDescriptor::getMessageType)
+                    .map(type -> new ReaderType(type, sameField || type.getFullName().equals(writerField.getMessageType().getFullName())));
+        }
     }
 
     /**
      * Converts the value of a writer field to the value the reader field reads from the same
      * bytes, following the conversions of the "Updating A Message Type" rules of the protobuf
-     * language guide. Values of a message type are not converted, as their fields are mapped
-     * when the message is read.
+     * language guide.
      */
-    @Nullable
-    static Object toReaderValue(Optional<FieldDescriptor> readerField, FieldDescriptor writerField, @Nullable Object value)
+    private static Object toReaderValue(FieldDescriptor reader, FieldDescriptor writer, Object value)
     {
-        if (value == null || readerField.isEmpty() || readerField.get().getJavaType() == JavaType.MESSAGE) {
-            return value;
-        }
-        FieldDescriptor reader = readerField.get();
-        if (reader == writerField || (reader.getType() == writerField.getType() && reader.getJavaType() != JavaType.ENUM)) {
+        if (reader == writer || reader.getJavaType() == JavaType.MESSAGE || (reader.getType() == writer.getType() && reader.getJavaType() != JavaType.ENUM)) {
             return value;
         }
         if (value instanceof List<?> list) {
             return list.stream()
-                    .map(element -> toReaderScalar(reader, writerField, element))
+                    .map(element -> toReaderScalar(reader, writer, element))
                     .collect(toImmutableList());
         }
-        return toReaderScalar(reader, writerField, value);
+        return toReaderScalar(reader, writer, value);
     }
 
     private static Object toReaderScalar(FieldDescriptor reader, FieldDescriptor writer, Object value)
@@ -163,19 +191,23 @@ final class ProtobufFieldMapping
         };
     }
 
-    private static boolean isCompatible(FieldDescriptor readerField, FieldDescriptor writerField)
+    private static boolean isCompatible(FieldDescriptor readerField, FieldDescriptor writerField, boolean sameField)
     {
-        if (readerField.isRepeated() != writerField.isRepeated()
-                || readerField.isMapField() != writerField.isMapField()
-                || encoding(readerField.getType()) != encoding(writerField.getType())) {
+        if (readerField.isRepeated() != writerField.isRepeated() || readerField.isMapField() != writerField.isMapField()) {
             return false;
         }
         if (readerField.isMapField()) {
             // the key and value of a map are read like fields of their own
             Descriptor readerEntry = readerField.getMessageType();
             Descriptor writerEntry = writerField.getMessageType();
-            return isCompatible(readerEntry.findFieldByNumber(1), writerEntry.findFieldByNumber(1))
-                    && isCompatible(readerEntry.findFieldByNumber(2), writerEntry.findFieldByNumber(2));
+            return isCompatible(readerEntry.findFieldByNumber(1), writerEntry.findFieldByNumber(1), sameField)
+                    && isCompatible(readerEntry.findFieldByNumber(2), writerEntry.findFieldByNumber(2), sameField);
+        }
+        if (sameField && encoding(readerField.getType()) != encoding(writerField.getType())) {
+            return false;
+        }
+        if (!sameField && !canHold(readerField.getJavaType(), writerField.getJavaType())) {
+            return false;
         }
         if (readerField.getJavaType() == JavaType.MESSAGE) {
             String readerTypeName = readerField.getMessageType().getFullName();
@@ -184,6 +216,20 @@ final class ProtobufFieldMapping
                     || (!MAPPED_MESSAGE_TYPES.contains(readerTypeName) && !MAPPED_MESSAGE_TYPES.contains(writerTypeName));
         }
         return true;
+    }
+
+    /**
+     * Whether a column derived from a field of the reader type can hold the values of a field of
+     * the writer type as they were written. An enum value is read as its name.
+     */
+    private static boolean canHold(JavaType readerType, JavaType writerType)
+    {
+        return switch (readerType) {
+            case INT, LONG -> writerType == JavaType.INT || writerType == JavaType.LONG;
+            case DOUBLE -> writerType == JavaType.FLOAT || writerType == JavaType.DOUBLE;
+            case STRING, ENUM -> writerType == JavaType.STRING || writerType == JavaType.ENUM;
+            case FLOAT, BOOLEAN, BYTE_STRING, MESSAGE -> writerType == readerType;
+        };
     }
 
     /**

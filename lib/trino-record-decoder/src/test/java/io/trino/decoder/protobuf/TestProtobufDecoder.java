@@ -22,6 +22,7 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.Descriptors;
 import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.EnumDescriptor;
+import com.google.protobuf.Descriptors.EnumValueDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.Timestamp;
@@ -1269,6 +1270,197 @@ public class TestProtobufDecoder
         // field numbers identify fields only within a message type
         checkValue(decodedRow, nameColumn, "Trino");
         checkValue(decodedRow, countColumn, 3);
+    }
+
+    @Test
+    public void testMismatchedFieldsOfAnotherMessageType()
+    {
+        Descriptor reader = messageDescriptor(
+                """
+                syntax = "proto3";
+                message Point {
+                  int64 x = 1;
+                  int64 y = 2;
+                }
+                message schema {
+                  enum Kind {
+                    NONE = 0;
+                    FIRST = 1;
+                  }
+                  message Detail {
+                    string note = 1;
+                    double weight = 2;
+                    int64 size = 3;
+                  }
+                  string id = 1;
+                  bool flag = 2;
+                  string label = 3;
+                  Detail info = 4;
+                  map<string, int64> totals = 5;
+                  repeated string tags = 6;
+                  oneof choice {
+                    string a = 7;
+                    string b = 8;
+                  }
+                  int64 count = 9;
+                  double ratio = 10;
+                  Kind kind = 11;
+                  string status = 12;
+                  Detail detail = 13;
+                  Point point = 14;
+                }
+                """);
+        Descriptor writer = ProtobufUtils.getFileDescriptor(
+                """
+                syntax = "proto3";
+                message Point {
+                  int64 horizontal = 1;
+                  int64 vertical = 2;
+                }
+                message other {
+                  enum Kind {
+                    UNKNOWN = 0;
+                    SECOND = 1;
+                  }
+                  message Detail {
+                    int64 note = 1;
+                    float weight = 3;
+                    sfixed32 size = 2;
+                  }
+                  int64 id = 1;
+                  int64 flag = 2;
+                  oneof label {
+                    string c = 3;
+                    string d = 4;
+                  }
+                  string info = 5;
+                  map<string, string> totals = 6;
+                  string tags = 7;
+                  string choice = 8;
+                  int32 count = 9;
+                  float ratio = 10;
+                  Kind kind = 11;
+                  Kind status = 12;
+                  Detail detail = 13;
+                  Point point = 14;
+                }
+                """).findMessageTypeByName("other");
+        RowType detailType = RowType.from(ImmutableList.of(RowType.field("note", VARCHAR), RowType.field("weight", DOUBLE), RowType.field("size", BIGINT)));
+        DecoderTestColumnHandle idColumn = new DecoderTestColumnHandle(0, "id", VARCHAR, "id", null, null, false, false, false);
+        DecoderTestColumnHandle flagColumn = new DecoderTestColumnHandle(1, "flag", BOOLEAN, "flag", null, null, false, false, false);
+        DecoderTestColumnHandle labelColumn = new DecoderTestColumnHandle(2, "label", VARCHAR, "label", null, null, false, false, false);
+        DecoderTestColumnHandle infoColumn = new DecoderTestColumnHandle(3, "info", detailType, "info", null, null, false, false, false);
+        DecoderTestColumnHandle totalsColumn = new DecoderTestColumnHandle(4, "totals", new MapType(VARCHAR, BIGINT, TESTING_TYPE_MANAGER.getTypeOperators()), "totals", null, null, false, false, false);
+        DecoderTestColumnHandle tagsColumn = new DecoderTestColumnHandle(5, "tags", new ArrayType(VARCHAR), "tags", null, null, false, false, false);
+        DecoderTestColumnHandle choiceColumn = new DecoderTestColumnHandle(6, "choice", JsonType.JSON, "choice", null, null, false, false, false);
+        DecoderTestColumnHandle countColumn = new DecoderTestColumnHandle(7, "count", BIGINT, "count", null, null, false, false, false);
+        DecoderTestColumnHandle ratioColumn = new DecoderTestColumnHandle(8, "ratio", DOUBLE, "ratio", null, null, false, false, false);
+        DecoderTestColumnHandle kindColumn = new DecoderTestColumnHandle(9, "kind", VARCHAR, "kind", null, null, false, false, false);
+        DecoderTestColumnHandle statusColumn = new DecoderTestColumnHandle(10, "status", VARCHAR, "status", null, null, false, false, false);
+        DecoderTestColumnHandle detailColumn = new DecoderTestColumnHandle(11, "detail", detailType, "detail", null, null, false, false, false);
+        DecoderTestColumnHandle pointColumn = new DecoderTestColumnHandle(12, "point", RowType.from(ImmutableList.of(RowType.field("x", BIGINT), RowType.field("y", BIGINT))), "point", null, null, false, false, false);
+        Set<DecoderColumnHandle> mismatchedColumns = ImmutableSet.of(idColumn, flagColumn, labelColumn, infoColumn, totalsColumn, tagsColumn, choiceColumn);
+        ProtobufRowDecoder decoder = new ProtobufRowDecoder(
+                new EvolvedSchemaProvider(writer, Optional.of(reader)),
+                ImmutableSet.<DecoderColumnHandle>builder()
+                        .addAll(mismatchedColumns)
+                        .add(countColumn, ratioColumn, kindColumn, statusColumn, detailColumn, pointColumn)
+                        .build(),
+                TESTING_TYPE_MANAGER,
+                new FileDescriptorProvider());
+
+        EnumValueDescriptor second = writer.findEnumTypeByName("Kind").findValueByName("SECOND");
+        Descriptor totalsEntry = writer.findFieldByName("totals").getMessageType();
+        Descriptor detail = writer.findNestedTypeByName("Detail");
+        Descriptor point = writer.findFieldByName("point").getMessageType();
+        byte[] record = DynamicMessage.newBuilder(writer)
+                .setField(writer.findFieldByName("id"), 1L)
+                .setField(writer.findFieldByName("flag"), 1L)
+                .setField(writer.findFieldByName("c"), "c")
+                .setField(writer.findFieldByName("info"), "info")
+                .addRepeatedField(writer.findFieldByName("totals"), DynamicMessage.newBuilder(totalsEntry)
+                        .setField(totalsEntry.findFieldByName("key"), "a")
+                        .setField(totalsEntry.findFieldByName("value"), "b")
+                        .build())
+                .setField(writer.findFieldByName("tags"), "tags")
+                .setField(writer.findFieldByName("choice"), "choice")
+                .setField(writer.findFieldByName("count"), 5)
+                .setField(writer.findFieldByName("ratio"), 0.5f)
+                .setField(writer.findFieldByName("kind"), second)
+                .setField(writer.findFieldByName("status"), second)
+                .setField(writer.findFieldByName("detail"), DynamicMessage.newBuilder(detail)
+                        .setField(detail.findFieldByName("note"), 1L)
+                        .setField(detail.findFieldByName("weight"), 1.5f)
+                        .setField(detail.findFieldByName("size"), 2)
+                        .build())
+                .setField(writer.findFieldByName("point"), DynamicMessage.newBuilder(point)
+                        .setField(point.findFieldByName("horizontal"), 3L)
+                        .setField(point.findFieldByName("vertical"), 4L)
+                        .build())
+                .build()
+                .toByteArray();
+        Map<DecoderColumnHandle, FieldValueProvider> decodedRow = decoder.decodeRow(record).orElseThrow();
+
+        // a field that only has the name of the column in common is not the column's field
+        for (DecoderColumnHandle column : mismatchedColumns) {
+            assertThat(decodedRow.get(column).isNull()).as(column.getName()).isTrue();
+        }
+        // a value that the column can hold is read as it was written, so the numbers of enum values have no meaning either
+        checkValue(decodedRow, countColumn, 5);
+        checkValue(decodedRow, ratioColumn, 0.5);
+        checkValue(decodedRow, kindColumn, "SECOND");
+        checkValue(decodedRow, statusColumn, "SECOND");
+        SqlRow detailRow = (SqlRow) decodedRow.get(detailColumn).getObject();
+        assertThat(detailRow.getRawFieldBlock(0).isNull(detailRow.getRawIndex())).isTrue();
+        assertThat(DOUBLE.getDouble(detailRow.getRawFieldBlock(1), detailRow.getRawIndex())).isEqualTo(1.5);
+        assertThat(BIGINT.getLong(detailRow.getRawFieldBlock(2), detailRow.getRawIndex())).isEqualTo(2);
+        // both messages contain the same type, in which the field numbers identify the fields
+        SqlRow pointRow = (SqlRow) decodedRow.get(pointColumn).getObject();
+        assertThat(BIGINT.getLong(pointRow.getRawFieldBlock(0), pointRow.getRawIndex())).isEqualTo(3);
+        assertThat(BIGINT.getLong(pointRow.getRawFieldBlock(1), pointRow.getRawIndex())).isEqualTo(4);
+    }
+
+    @Test
+    public void testFieldsAndOneofsWithTheSameNameAreDifferent()
+    {
+        Descriptor reader = messageDescriptor(
+                """
+                syntax = "proto3";
+                message schema {
+                  oneof choice {
+                    string a = 1;
+                    int64 b = 2;
+                  }
+                  string label = 3;
+                }
+                """);
+        Descriptor writer = messageDescriptor(
+                """
+                syntax = "proto3";
+                message schema {
+                  string choice = 4;
+                  oneof label {
+                    string c = 5;
+                    string d = 6;
+                  }
+                }
+                """);
+        DecoderTestColumnHandle choiceColumn = new DecoderTestColumnHandle(0, "choice", JsonType.JSON, "choice", null, null, false, false, false);
+        DecoderTestColumnHandle labelColumn = new DecoderTestColumnHandle(1, "label", VARCHAR, "label", null, null, false, false, false);
+        ProtobufRowDecoder decoder = new ProtobufRowDecoder(
+                new EvolvedSchemaProvider(writer, Optional.of(reader)),
+                ImmutableSet.of(choiceColumn, labelColumn),
+                TESTING_TYPE_MANAGER,
+                new FileDescriptorProvider());
+
+        byte[] record = DynamicMessage.newBuilder(writer)
+                .setField(writer.findFieldByName("choice"), "text")
+                .setField(writer.findFieldByName("c"), "text")
+                .build()
+                .toByteArray();
+        Map<DecoderColumnHandle, FieldValueProvider> decodedRow = decoder.decodeRow(record).orElseThrow();
+        assertThat(decodedRow.get(choiceColumn).isNull()).isTrue();
+        assertThat(decodedRow.get(labelColumn).isNull()).isTrue();
     }
 
     @Test

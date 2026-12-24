@@ -27,6 +27,8 @@ import io.airlift.slice.Slice;
 import io.airlift.slice.Slices;
 import io.trino.decoder.DecoderColumnHandle;
 import io.trino.decoder.FieldValueProvider;
+import io.trino.decoder.protobuf.ProtobufFieldMapping.MappedField;
+import io.trino.decoder.protobuf.ProtobufFieldMapping.ReaderType;
 import io.trino.spi.TrinoException;
 import io.trino.spi.type.ArrayType;
 import io.trino.spi.type.BigintType;
@@ -57,11 +59,8 @@ import java.util.Set;
 import static com.google.common.base.Preconditions.checkArgument;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static com.google.common.collect.ImmutableSet.toImmutableSet;
-import static io.trino.decoder.protobuf.ProtobufFieldMapping.findReaderField;
-import static io.trino.decoder.protobuf.ProtobufFieldMapping.findWriterField;
-import static io.trino.decoder.protobuf.ProtobufFieldMapping.getReaderFieldType;
+import static io.trino.decoder.protobuf.ProtobufFieldMapping.findField;
 import static io.trino.decoder.protobuf.ProtobufFieldMapping.getReaderType;
-import static io.trino.decoder.protobuf.ProtobufFieldMapping.toReaderValue;
 import static io.trino.decoder.protobuf.ProtobufValueProvider.isUnsetPresenceField;
 import static io.trino.spi.StandardErrorCode.GENERIC_INTERNAL_ERROR;
 import static io.trino.spi.StandardErrorCode.GENERIC_USER_ERROR;
@@ -153,38 +152,31 @@ public class ProtobufColumnDecoder
 
     public FieldValueProvider decodeField(DynamicMessage dynamicMessage)
     {
-        LocatedValue located = locateField(dynamicMessage, columnMapping);
+        LocatedValue located = locateField(dynamicMessage);
         return new ProtobufValueProvider(located.value(), located.readerType(), columnType, columnName, typeManager);
     }
 
-    private LocatedValue locateField(DynamicMessage message, String columnMapping)
+    private LocatedValue locateField(DynamicMessage message)
     {
         Object value = message;
         Optional<Descriptor> valueDescriptor = Optional.of(message.getDescriptorForType());
-        Optional<Descriptor> readerType = getReaderType(readerDescriptor, message.getDescriptorForType());
+        Optional<ReaderType> readerType = getReaderType(readerDescriptor, message.getDescriptorForType());
         for (String pathElement : Splitter.on('/').omitEmptyStrings().split(columnMapping)) {
-            Optional<FieldDescriptor> readerField = findReaderField(readerType, pathElement);
-            FieldDescriptor fieldDescriptor = null;
+            Optional<MappedField> field = Optional.empty();
             if (valueDescriptor.isPresent()) {
-                fieldDescriptor = findWriterField(valueDescriptor.get(), readerField, pathElement);
+                field = findField(readerType, valueDescriptor.get(), pathElement);
             }
-            if (fieldDescriptor == null) {
-                // Search the message to see if this column is oneof type
-                Optional<OneofDescriptor> oneofDescriptor = message.getDescriptorForType().getOneofs().stream()
-                        .filter(descriptor -> descriptor.getName().equals(columnMapping))
-                        .findFirst();
-
-                return new LocatedValue(
-                        oneofDescriptor.map(descriptor -> createOneofJson(message, descriptor)).orElse(null),
-                        Optional.empty());
+            if (field.isEmpty()) {
+                return new LocatedValue(createOneofJson(message), Optional.empty());
             }
 
+            FieldDescriptor fieldDescriptor = field.get().writerField();
             if (isUnsetPresenceField((DynamicMessage) value, fieldDescriptor)) {
                 return new LocatedValue(null, Optional.empty());
             }
-            value = toReaderValue(readerField, fieldDescriptor, ((DynamicMessage) value).getField(fieldDescriptor));
+            value = field.get().getValue((DynamicMessage) value);
             valueDescriptor = getDescriptor(fieldDescriptor);
-            readerType = getReaderFieldType(readerField);
+            readerType = field.get().getMessageReaderType();
         }
 
         if (valueDescriptor.isPresent() && valueDescriptor.get().getFullName().equals(ANY_TYPE_NAME)) {
@@ -197,7 +189,7 @@ public class ProtobufColumnDecoder
     /**
      * The value a column mapping selects in a message, with the reader type of the value when it is a message.
      */
-    private record LocatedValue(@Nullable Object value, Optional<Descriptor> readerType)
+    private record LocatedValue(@Nullable Object value, Optional<ReaderType> readerType)
     {
         private LocatedValue
         {
@@ -211,6 +203,23 @@ public class ProtobufColumnDecoder
             return Optional.of(fieldDescriptor.getMessageType());
         }
         return Optional.empty();
+    }
+
+    /**
+     * The value of a column that is a {@code oneof} rather than a field, or {@code null} if the message has no such {@code oneof}.
+     */
+    @Nullable
+    private Object createOneofJson(DynamicMessage message)
+    {
+        if (readerDescriptor.isPresent() && readerDescriptor.get().findFieldByName(columnMapping) != null) {
+            // the column is a field, which the message does not have
+            return null;
+        }
+        return message.getDescriptorForType().getOneofs().stream()
+                .filter(descriptor -> descriptor.getName().equals(columnMapping))
+                .findFirst()
+                .map(descriptor -> createOneofJson(message, descriptor))
+                .orElse(null);
     }
 
     private static Object createOneofJson(DynamicMessage message, OneofDescriptor descriptor)

@@ -21,6 +21,8 @@ import com.google.protobuf.DynamicMessage;
 import io.airlift.slice.Slice;
 import io.airlift.slice.Slices;
 import io.trino.decoder.FieldValueProvider;
+import io.trino.decoder.protobuf.ProtobufFieldMapping.MappedField;
+import io.trino.decoder.protobuf.ProtobufFieldMapping.ReaderType;
 import io.trino.json.Json;
 import io.trino.json.JsonItems;
 import io.trino.spi.TrinoException;
@@ -49,7 +51,6 @@ import io.trino.spi.type.VarbinaryType;
 import io.trino.spi.type.VarcharType;
 import jakarta.annotation.Nullable;
 
-import java.util.Collection;
 import java.util.List;
 import java.util.Optional;
 
@@ -58,10 +59,7 @@ import static com.google.common.base.Preconditions.checkState;
 import static com.google.common.collect.ImmutableList.toImmutableList;
 import static io.airlift.slice.Slices.utf8Slice;
 import static io.trino.decoder.DecoderErrorCode.DECODER_CONVERSION_NOT_SUPPORTED;
-import static io.trino.decoder.protobuf.ProtobufFieldMapping.findReaderField;
-import static io.trino.decoder.protobuf.ProtobufFieldMapping.findWriterField;
-import static io.trino.decoder.protobuf.ProtobufFieldMapping.getReaderFieldType;
-import static io.trino.decoder.protobuf.ProtobufFieldMapping.toReaderValue;
+import static io.trino.decoder.protobuf.ProtobufFieldMapping.findField;
 import static io.trino.spi.block.MapValueBuilder.buildMapValue;
 import static io.trino.spi.block.RowValueBuilder.buildRowValue;
 import static io.trino.spi.type.StandardTypes.JSON;
@@ -81,12 +79,12 @@ public class ProtobufValueProvider
     @Nullable
     private final Object value;
     // the type of the value in the schema the column was derived from, when the value is a message
-    private final Optional<Descriptor> readerType;
+    private final Optional<ReaderType> readerType;
     private final Type columnType;
     private final String columnName;
     private final Type jsonType;
 
-    public ProtobufValueProvider(@Nullable Object value, Optional<Descriptor> readerType, Type columnType, String columnName, TypeManager typeManager)
+    ProtobufValueProvider(@Nullable Object value, Optional<ReaderType> readerType, Type columnType, String columnName, TypeManager typeManager)
     {
         this.value = value;
         this.readerType = requireNonNull(readerType, "readerType is null");
@@ -172,7 +170,7 @@ public class ProtobufValueProvider
     }
 
     @Nullable
-    private Object serializeObject(BlockBuilder builder, Object value, Optional<Descriptor> readerType, Type type, String columnName)
+    private Object serializeObject(BlockBuilder builder, Object value, Optional<ReaderType> readerType, Type type, String columnName)
     {
         if (type instanceof ArrayType arrayType) {
             return serializeList(builder, value, readerType, arrayType, columnName);
@@ -193,7 +191,7 @@ public class ProtobufValueProvider
     }
 
     @Nullable
-    private Block serializeList(BlockBuilder parentBlockBuilder, @Nullable Object value, Optional<Descriptor> readerType, ArrayType type, String columnName)
+    private Block serializeList(BlockBuilder parentBlockBuilder, @Nullable Object value, Optional<ReaderType> readerType, ArrayType type, String columnName)
     {
         if (value == null) {
             checkState(parentBlockBuilder != null, "parentBlockBuilder is null");
@@ -233,8 +231,8 @@ public class ProtobufValueProvider
             return;
         }
 
-        if (type instanceof DoubleType && value instanceof Double doubleValue) {
-            type.writeDouble(blockBuilder, doubleValue);
+        if (type instanceof DoubleType && (value instanceof Double || value instanceof Float)) {
+            type.writeDouble(blockBuilder, ((Number) value).doubleValue());
             return;
         }
 
@@ -258,7 +256,7 @@ public class ProtobufValueProvider
     }
 
     @Nullable
-    private SqlMap serializeMap(BlockBuilder parentBlockBuilder, @Nullable Object value, Optional<Descriptor> readerType, MapType type, String columnName)
+    private SqlMap serializeMap(BlockBuilder parentBlockBuilder, @Nullable Object value, Optional<ReaderType> readerType, MapType type, String columnName)
     {
         if (value == null) {
             checkState(parentBlockBuilder != null, "parentBlockBuilder is null");
@@ -266,42 +264,32 @@ public class ProtobufValueProvider
             return null;
         }
 
-        Collection<DynamicMessage> dynamicMessages = ((Collection<?>) value).stream()
+        List<DynamicMessage> entries = ((List<?>) value).stream()
                 .map(DynamicMessage.class::cast)
                 .collect(toImmutableList());
-        Type keyType = type.getKeyType();
-        Type valueType = type.getValueType();
-        // the reader type is the map entry message, whose key and value fields are numbers 1 and 2
-        Optional<FieldDescriptor> keyReaderField = readerType.map(entryType -> entryType.findFieldByNumber(1));
-        Optional<FieldDescriptor> valueReaderField = readerType.map(entryType -> entryType.findFieldByNumber(2));
-
         if (parentBlockBuilder != null) {
-            ((MapBlockBuilder) parentBlockBuilder).buildEntry((keyBuilder, valueBuilder) -> buildMap(columnName, dynamicMessages, keyReaderField, valueReaderField, keyType, valueType, keyBuilder, valueBuilder));
+            ((MapBlockBuilder) parentBlockBuilder).buildEntry((keyBuilder, valueBuilder) -> buildMap(columnName, entries, readerType, type, keyBuilder, valueBuilder));
             return null;
         }
-        return buildMapValue(type, dynamicMessages.size(), (keyBuilder, valueBuilder) -> buildMap(columnName, dynamicMessages, keyReaderField, valueReaderField, keyType, valueType, keyBuilder, valueBuilder));
+        return buildMapValue(type, entries.size(), (keyBuilder, valueBuilder) -> buildMap(columnName, entries, readerType, type, keyBuilder, valueBuilder));
     }
 
-    private void buildMap(
-            String columnName,
-            Collection<DynamicMessage> dynamicMessages,
-            Optional<FieldDescriptor> keyReaderField,
-            Optional<FieldDescriptor> valueReaderField,
-            Type keyType,
-            Type valueType,
-            BlockBuilder keyBuilder,
-            BlockBuilder valueBuilder)
+    private void buildMap(String columnName, List<DynamicMessage> entries, Optional<ReaderType> readerType, MapType type, BlockBuilder keyBuilder, BlockBuilder valueBuilder)
     {
-        for (DynamicMessage dynamicMessage : dynamicMessages) {
-            FieldDescriptor keyField = getFieldDescriptor(dynamicMessage, 1);
-            FieldDescriptor valueField = getFieldDescriptor(dynamicMessage, 2);
-            serializeObject(keyBuilder, toReaderValue(keyReaderField, keyField, dynamicMessage.getField(keyField)), Optional.empty(), keyType, columnName);
-            serializeObject(valueBuilder, toReaderValue(valueReaderField, valueField, dynamicMessage.getField(valueField)), getReaderFieldType(valueReaderField), valueType, columnName);
+        if (entries.isEmpty()) {
+            return;
+        }
+        Descriptor entryType = entries.getFirst().getDescriptorForType();
+        MappedField keyField = findField(readerType, entryType, "key").orElseThrow();
+        MappedField valueField = findField(readerType, entryType, "value").orElseThrow();
+        for (DynamicMessage entry : entries) {
+            serializeObject(keyBuilder, keyField.getValue(entry), Optional.empty(), type.getKeyType(), columnName);
+            serializeObject(valueBuilder, valueField.getValue(entry), valueField.getMessageReaderType(), type.getValueType(), columnName);
         }
     }
 
     @Nullable
-    private SqlRow serializeRow(BlockBuilder blockBuilder, @Nullable Object value, Optional<Descriptor> readerType, Type type, String columnName)
+    private SqlRow serializeRow(BlockBuilder blockBuilder, @Nullable Object value, Optional<ReaderType> readerType, Type type, String columnName)
     {
         if (value == null) {
             checkState(blockBuilder != null, "parent block builder is null");
@@ -317,26 +305,20 @@ public class ProtobufValueProvider
         return null;
     }
 
-    private void buildRow(RowType rowType, String columnName, DynamicMessage record, Optional<Descriptor> readerType, List<BlockBuilder> fieldBuilders)
+    private void buildRow(RowType rowType, String columnName, DynamicMessage record, Optional<ReaderType> readerType, List<BlockBuilder> fieldBuilders)
     {
         List<RowType.Field> fields = rowType.getFields();
         for (int i = 0; i < fields.size(); i++) {
             Field field = fields.get(i);
             checkState(field.getName().isPresent(), "field name not found");
             String fieldName = field.getName().get();
-            Optional<FieldDescriptor> readerField = findReaderField(readerType, fieldName);
-            FieldDescriptor fieldDescriptor = findWriterField(record.getDescriptorForType(), readerField, fieldName);
-            if (fieldDescriptor == null || isUnsetPresenceField(record, fieldDescriptor)) {
+            Optional<MappedField> mappedField = findField(readerType, record.getDescriptorForType(), fieldName);
+            if (mappedField.isEmpty() || isUnsetPresenceField(record, mappedField.get().writerField())) {
                 // the record was written with a schema that does not have this field, or the field is not set
                 fieldBuilders.get(i).appendNull();
                 continue;
             }
-            serializeObject(
-                    fieldBuilders.get(i),
-                    toReaderValue(readerField, fieldDescriptor, record.getField(fieldDescriptor)),
-                    getReaderFieldType(readerField),
-                    field.getType(),
-                    columnName);
+            serializeObject(fieldBuilders.get(i), mappedField.get().getValue(record), mappedField.get().getMessageReaderType(), field.getType(), columnName);
         }
     }
 
@@ -360,11 +342,6 @@ public class ProtobufValueProvider
         micros += roundDiv(nanos, NANOSECONDS_PER_MICROSECOND);
         checkArgument(precision <= MAX_SHORT_PRECISION, "precision must be less than max short timestamp precision (" + MAX_SHORT_PRECISION + ")");
         return round(micros, MAX_SHORT_PRECISION - precision);
-    }
-
-    private static FieldDescriptor getFieldDescriptor(DynamicMessage message, int index)
-    {
-        return message.getDescriptorForType().findFieldByNumber(index);
     }
 
     /**
