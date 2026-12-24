@@ -14,7 +14,9 @@
 package io.trino.plugin.kafka.encoder.protobuf;
 
 import com.google.common.collect.ImmutableList;
+import com.google.protobuf.Descriptors.FieldDescriptor;
 import io.confluent.kafka.schemaregistry.avro.AvroSchema;
+import io.confluent.kafka.schemaregistry.protobuf.ProtobufSchema;
 import io.trino.plugin.kafka.KafkaTopicFieldDescription;
 import io.trino.plugin.kafka.KafkaTopicFieldGroup;
 import io.trino.plugin.kafka.schema.ProtobufAnySupportConfig;
@@ -29,6 +31,9 @@ import io.trino.testing.TestingConnectorSession;
 import org.apache.avro.SchemaBuilder;
 import org.junit.jupiter.api.Test;
 
+import java.util.List;
+
+import static com.google.common.collect.ImmutableList.toImmutableList;
 import static io.trino.spi.StandardErrorCode.NOT_SUPPORTED;
 import static io.trino.spi.type.BigintType.BIGINT;
 import static io.trino.spi.type.BooleanType.BOOLEAN;
@@ -214,6 +219,48 @@ public class TestProtobufSchemaParser
     }
 
     @Test
+    public void testRowFieldOrder()
+    {
+        String schema =
+                """
+                syntax = "proto3";
+                import "google/type/datetime.proto";
+                message schema {
+                    Detail detail = 1;
+                    google.type.DateTime time = 2;
+                    message Detail {
+                        string first = 1;
+                        oneof choice {
+                            string left = 2;
+                            string right = 3;
+                        }
+                        optional string second = 4;
+                        map<string, string> labels = 5;
+                        oneof other_choice {
+                            string up = 6;
+                            string down = 7;
+                        }
+                        string third = 8;
+                    }
+                }
+                """;
+        List<RowType> rowTypes = parse(schema, false).fields().stream()
+                .map(KafkaTopicFieldDescription::type)
+                .map(RowType.class::cast)
+                .collect(toImmutableList());
+        assertThat(rowTypes).hasSize(2);
+
+        // rows are coerced by position, so the members of a oneof stay in front of the other fields, which
+        // is where the descriptors of the Confluent library have them that earlier versions of the connector used
+        assertThat(fieldNames(rowTypes.get(0))).containsExactly("left", "right", "up", "down", "first", "second", "labels", "third");
+        assertThat(fieldNames(rowTypes.get(1))).containsExactly("utc_offset", "time_zone", "year", "month", "day", "hours", "minutes", "seconds", "nanos");
+        List<FieldDescriptor> columns = new ProtobufSchema(schema).toDescriptor().getFields();
+        for (int i = 0; i < columns.size(); i++) {
+            assertThat(fieldNames(rowTypes.get(i))).isEqualTo(columns.get(i).getMessageType().getFields().stream().map(FieldDescriptor::getName).collect(toImmutableList()));
+        }
+    }
+
+    @Test
     public void testNonProtobufSchemaIsRejected()
     {
         ProtobufSchemaParser parser = new ProtobufSchemaParser(TESTING_TYPE_MANAGER, new ProtobufAnySupportConfig());
@@ -221,6 +268,13 @@ public class TestProtobufSchemaParser
         assertThatThrownBy(() -> parser.parse(TestingConnectorSession.SESSION, "topic-value", 1, avroSchema))
                 .isInstanceOf(IllegalArgumentException.class)
                 .hasMessage("Unexpected schema type for subject 'topic-value': AVRO");
+    }
+
+    private static List<String> fieldNames(RowType rowType)
+    {
+        return rowType.getFields().stream()
+                .map(field -> field.getName().orElseThrow())
+                .collect(toImmutableList());
     }
 
     private static KafkaTopicFieldGroup parse(String schema, boolean anySupportEnabled)

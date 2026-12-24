@@ -178,9 +178,21 @@ public class ProtobufSchemaParser
                     typeManager.getTypeOperators());
         }
         return RowType.from(
-                descriptor.getFields().stream()
+                getRowFields(descriptor)
                         .map(field -> RowType.field(field.getName(), getType(field, newProcessedMessages)))
                         .collect(toImmutableList()));
+    }
+
+    /**
+     * The fields of a message in the order of the fields of its ROW type: the members of its oneofs,
+     * followed by the other fields. Rows are coerced by position, so another order would assign the
+     * values of the column to other fields in existing views and in INSERT statements that read it.
+     */
+    private static Stream<FieldDescriptor> getRowFields(Descriptor descriptor)
+    {
+        return Stream.concat(
+                descriptor.getRealOneofs().stream().flatMap(oneof -> oneof.getFields().stream()),
+                descriptor.getFields().stream().filter(field -> field.getRealContainingOneof() == null));
     }
 
     public record FieldAndType(String fullFieldName, String fullTypeName)
