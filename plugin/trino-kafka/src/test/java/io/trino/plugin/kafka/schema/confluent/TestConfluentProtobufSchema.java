@@ -15,6 +15,9 @@ package io.trino.plugin.kafka.schema.confluent;
 
 import com.google.common.collect.ImmutableList;
 import com.google.protobuf.Any;
+import com.google.protobuf.DescriptorProtos.DescriptorProto;
+import com.google.protobuf.DescriptorProtos.FieldDescriptorProto;
+import com.google.protobuf.DescriptorProtos.FileDescriptorProto;
 import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor;
 import com.google.protobuf.Descriptors.FileDescriptor;
@@ -36,6 +39,7 @@ import io.trino.spi.TrinoException;
 import org.apache.avro.SchemaBuilder;
 import org.junit.jupiter.api.Test;
 
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 
@@ -393,6 +397,35 @@ public class TestConfluentProtobufSchema
 
         assertThat(pinned.getMessageDescriptor().findFieldByName("shipping_address").getMessageType().getFields()).hasSize(1);
         assertThat(latest.getMessageDescriptor().findFieldByName("shipping_address").getMessageType().getFields()).hasSize(2);
+    }
+
+    @Test
+    public void testSerializedSchemas()
+            throws Exception
+    {
+        // the form in which clients such as the one for Python register a schema and its references
+        FileDescriptor address = schema(ADDRESS_PROTO).getFileDescriptor();
+        String serializedAddress = Base64.getEncoder().encodeToString(address.toProto().toByteArray());
+        FileDescriptorProto order = FileDescriptorProto.newBuilder()
+                .setName("order.proto")
+                .setSyntax("proto3")
+                .addDependency("address.proto")
+                .addMessageType(DescriptorProto.newBuilder()
+                        .setName("Order")
+                        .addField(FieldDescriptorProto.newBuilder()
+                                .setName("shipping_address")
+                                .setNumber(2)
+                                .setLabel(FieldDescriptorProto.Label.LABEL_OPTIONAL)
+                                .setType(FieldDescriptorProto.Type.TYPE_MESSAGE)
+                                .setTypeName(".base.Address")))
+                .build();
+
+        MockSchemaRegistryClient client = createClient();
+        client.register("address-value", schema(client, serializedAddress));
+        ConfluentProtobufSchema schema = schema(client, Base64.getEncoder().encodeToString(order.toByteArray()), new SchemaReference("address.proto", "address-value", 1));
+        Descriptor descriptor = schema.getMessageDescriptor();
+        assertThat(descriptor.getFullName()).isEqualTo("Order");
+        assertThat(descriptor.findFieldByName("shipping_address").getMessageType().getFullName()).isEqualTo("base.Address");
     }
 
     @Test

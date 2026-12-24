@@ -33,6 +33,7 @@ import com.google.protobuf.Descriptors.FileDescriptor;
 import com.google.protobuf.DurationProto;
 import com.google.protobuf.EmptyProto;
 import com.google.protobuf.FieldMaskProto;
+import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.SourceContextProto;
 import com.google.protobuf.StructProto;
 import com.google.protobuf.TimestampProto;
@@ -72,6 +73,7 @@ import io.trino.spi.TrinoException;
 import java.io.ByteArrayOutputStream;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.Deque;
 import java.util.HashMap;
 import java.util.LinkedHashSet;
@@ -91,7 +93,9 @@ import static java.util.Objects.requireNonNull;
 import static java.util.function.Function.identity;
 
 /**
- * Builds linked {@link FileDescriptor}s from {@code .proto} source text.
+ * Builds linked {@link FileDescriptor}s from {@code .proto} source text. The source of a file can also be
+ * its {@link FileDescriptorProto}, serialized and encoded as base64, which is the form in which some schema
+ * registry clients, such as those for Python and .NET, register a schema.
  * <p>
  * The text is parsed with Wire's parser and converted into {@link FileDescriptorProto}s.
  * Type references are left to protobuf-java to resolve: a named field type is emitted as
@@ -113,7 +117,7 @@ public final class ProtoFileDescriptorBuilder
     public interface ImportResolver
     {
         /**
-         * Returns the source text of the file imported under the given path, or empty if there is no such file.
+         * Returns the source of the file imported under the given path, or empty if there is no such file.
          */
         Optional<String> getProtoSource(String importPath);
     }
@@ -182,9 +186,9 @@ public final class ProtoFileDescriptorBuilder
      * Builds the descriptor of a file and, transitively, of everything it imports.
      *
      * @param fileName name recorded in the descriptor; imports of other files refer to them by such names
-     * @param protoSource the {@code .proto} text
-     * @param importResolver supplies the text of imported files that are not well-known types
-     * @throws TrinoException with {@link ProtobufErrorCode#INVALID_PROTO_FILE} if any file fails to parse or link, or an import cannot be resolved
+     * @param protoSource the {@code .proto} text, or the base64 encoded {@link FileDescriptorProto}
+     * @param importResolver supplies the source of imported files that are not well-known types
+     * @throws TrinoException with {@link ProtobufErrorCode#INVALID_PROTO_FILE} if any file fails to parse or link
      */
     public static FileDescriptor buildFileDescriptor(String fileName, String protoSource, ImportResolver importResolver)
     {
@@ -200,7 +204,7 @@ public final class ProtoFileDescriptorBuilder
         }
         filesBeingBuilt.push(fileName);
         try {
-            FileDescriptorProto.Builder proto = toFileDescriptorProto(fileName, protoSource);
+            FileDescriptorProto.Builder proto = parse(fileName, protoSource);
             List<FileDescriptor> dependencies = linkImports(proto);
             try {
                 FileDescriptor descriptor = FileDescriptor.buildFrom(proto.build(), dependencies.toArray(new FileDescriptor[0]));
@@ -217,9 +221,32 @@ public final class ProtoFileDescriptorBuilder
         }
     }
 
-    private static FileDescriptorProto.Builder toFileDescriptorProto(String fileName, String protoSource)
+    private static FileDescriptorProto.Builder parse(String fileName, String protoSource)
     {
-        ProtoFileElement file = parse(fileName, protoSource);
+        ProtoFileElement file;
+        try {
+            file = ProtoParser.Companion.parse(Location.get(fileName), protoSource);
+        }
+        catch (RuntimeException e) {
+            return parseSerializedDescriptor(protoSource)
+                    .orElseThrow(() -> new TrinoException(INVALID_PROTO_FILE, format("Failed to parse protobuf schema '%s': %s", fileName, e.getMessage()), e))
+                    .setName(fileName);
+        }
+        return toFileDescriptorProto(file, fileName);
+    }
+
+    private static Optional<FileDescriptorProto.Builder> parseSerializedDescriptor(String protoSource)
+    {
+        try {
+            return Optional.of(FileDescriptorProto.newBuilder().mergeFrom(Base64.getDecoder().decode(protoSource)));
+        }
+        catch (IllegalArgumentException | InvalidProtocolBufferException _) {
+            return Optional.empty();
+        }
+    }
+
+    private static FileDescriptorProto.Builder toFileDescriptorProto(ProtoFileElement file, String fileName)
+    {
         FileDescriptorProto.Builder proto = FileDescriptorProto.newBuilder();
         if (!fileName.isEmpty()) {
             proto.setName(fileName);
@@ -250,16 +277,6 @@ public final class ProtoFileDescriptorBuilder
         return proto;
     }
 
-    private static ProtoFileElement parse(String fileName, String protoSource)
-    {
-        try {
-            return ProtoParser.Companion.parse(Location.get(fileName), protoSource);
-        }
-        catch (RuntimeException e) {
-            throw new TrinoException(INVALID_PROTO_FILE, format("Failed to parse protobuf schema '%s': %s", fileName, e.getMessage()), e);
-        }
-    }
-
     /**
      * Builds the files a file imports, and drops the imports that cannot be resolved. An import may
      * only be there for its options, which are not used, and schema registries accept a schema
@@ -269,7 +286,7 @@ public final class ProtoFileDescriptorBuilder
     {
         List<String> importPaths = ImmutableList.copyOf(proto.getDependencyList());
         Set<Integer> publicImports = ImmutableSet.copyOf(proto.getPublicDependencyList());
-        proto.clearDependency().clearPublicDependency();
+        proto.clearDependency().clearPublicDependency().clearWeakDependency();
 
         List<FileDescriptor> dependencies = new ArrayList<>();
         for (int i = 0; i < importPaths.size(); i++) {

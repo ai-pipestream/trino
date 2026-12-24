@@ -16,6 +16,8 @@ package io.trino.decoder.protobuf;
 import com.google.common.collect.ImmutableList;
 import com.google.common.collect.ImmutableMap;
 import com.google.protobuf.ByteString;
+import com.google.protobuf.DescriptorProtos;
+import com.google.protobuf.DescriptorProtos.FileDescriptorProto;
 import com.google.protobuf.Descriptors.Descriptor;
 import com.google.protobuf.Descriptors.EnumValueDescriptor;
 import com.google.protobuf.Descriptors.FieldDescriptor;
@@ -24,15 +26,18 @@ import com.google.protobuf.Descriptors.FileDescriptor;
 import com.google.protobuf.Descriptors.OneofDescriptor;
 import com.google.protobuf.DynamicMessage;
 import com.google.protobuf.Struct;
+import com.google.protobuf.StructProto;
 import com.google.protobuf.Timestamp;
 import com.google.protobuf.TimestampProto;
 import com.google.protobuf.Value;
 import com.google.type.Date;
+import com.google.type.DateTimeProto;
 import com.google.type.Money;
 import io.trino.spi.TrinoException;
 import org.junit.jupiter.api.Test;
 
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -733,6 +738,72 @@ public class TestProtoFileDescriptorBuilder
     }
 
     @Test
+    public void testSerializedDescriptors()
+    {
+        Map<String, String> files = ImmutableMap.of(
+                "address.proto",
+                """
+                syntax = "proto3";
+                package shop;
+                message Address {
+                  string city = 1;
+                }
+                """,
+                "order.proto",
+                """
+                syntax = "proto3";
+                package shop;
+                import public "address.proto";
+                import "google/protobuf/timestamp.proto";
+                message Order {
+                  enum Status {
+                    UNKNOWN = 0;
+                    PAID = 1;
+                  }
+                  int64 id = 1;
+                  Address address = 2;
+                  optional string note = 3;
+                  map<string, Status> statuses = 4;
+                  google.protobuf.Timestamp created_at = 5;
+                  oneof payment {
+                    string card = 6;
+                    double cash = 7;
+                  }
+                }
+                """);
+        FileDescriptorProto address = build("address.proto", files.get("address.proto")).toProto();
+        FileDescriptorProto order = build("order.proto", files.get("order.proto"), importPath -> Optional.ofNullable(files.get(importPath))).toProto();
+        Map<String, String> serializedFiles = ImmutableMap.of("address.proto", serialize(address), "order.proto", serialize(order));
+
+        // a file and its imports can have different forms
+        for (Map<String, String> imports : ImmutableList.of(files, serializedFiles)) {
+            for (String source : ImmutableList.of(files.get("order.proto"), serializedFiles.get("order.proto"))) {
+                FileDescriptor file = build("order.proto", source, importPath -> Optional.ofNullable(imports.get(importPath)));
+                assertThat(file.toProto()).isEqualTo(order);
+                assertThat(file.getPublicDependencies()).extracting(FileDescriptor::toProto).containsExactly(address);
+            }
+        }
+
+        // a file is known by the name it is imported under, not by the one it was compiled with
+        for (FileDescriptor compiled : ImmutableList.of(DescriptorProtos.getDescriptor(), StructProto.getDescriptor(), DateTimeProto.getDescriptor())) {
+            FileDescriptor file = build("renamed.proto", serialize(compiled.toProto()));
+            assertThat(file.toProto()).isEqualTo(compiled.toProto().toBuilder().setName("renamed.proto").build());
+        }
+
+        // an import that is not needed can be missing
+        FileDescriptor file = build("address.proto", serialize(address.toBuilder().addDependency("missing.proto").addWeakDependency(0).build()));
+        assertThat(file.toProto()).isEqualTo(address);
+        assertThatThrownBy(() -> build("order.proto", serialize(order)))
+                .isInstanceOf(TrinoException.class)
+                .hasMessage("Invalid protobuf schema 'order.proto': shop.Order.address: \"Address\" is not defined. (unresolved imports: address.proto)");
+
+        // base64, but not of a descriptor
+        assertThatThrownBy(() -> build("address.proto", "AAAA"))
+                .isInstanceOf(TrinoException.class)
+                .hasMessage("Failed to parse protobuf schema 'address.proto': Syntax error in address.proto:1:1: unexpected label: AAAA");
+    }
+
+    @Test
     public void testDuplicateDeclarationsAreRejected()
     {
         assertThatThrownBy(() -> build("dup.proto",
@@ -1088,6 +1159,11 @@ public class TestProtoFileDescriptorBuilder
     private static FieldDescriptor mapValue(Descriptor message, String field)
     {
         return message.findFieldByName(field).getMessageType().findFieldByName("value");
+    }
+
+    private static String serialize(FileDescriptorProto file)
+    {
+        return Base64.getEncoder().encodeToString(file.toByteArray());
     }
 
     private static FileDescriptor build(String fileName, String source)
